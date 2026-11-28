@@ -204,11 +204,17 @@ def bmm(
     assert weight.dtype == torch.uint8
     n, k = weight.shape[1], weight.shape[2] * 2
     block_m, block_n, num_warps = 32, 64, 4
+    block_k, num_stages = 512, 2
     if plan.tile >= 128 and n == 2304 and k in (1152, 2304):
         # Mini's prefill tiles reuse each weight load across more routed rows.
         block_m = 128
         block_n = 128 if plan.tile >= 256 else 64
         num_warps = 8
+    elif plan.tile >= 128 and n == 4608 and k in (2304, 4608):
+        # Small's prefill reuses weights across routed rows; BK=256 also
+        # avoids a masked final K iteration in its down projection.
+        block_m, block_n, block_k = 128, 128, 256
+        num_warps, num_stages = 8, 3
     out = torch.empty((plan.rows, n), dtype=torch.bfloat16, device=act.device)
     _expert_gemm[
         (plan.max_ctas, triton.cdiv(plan.tile, block_m), triton.cdiv(n, block_n))
@@ -227,8 +233,8 @@ def bmm(
         TILE=plan.tile,
         BM=block_m,
         BN=block_n,
-        BK=512,
+        BK=block_k,
         num_warps=num_warps,
-        num_stages=2,
+        num_stages=num_stages,
     )
     return out
