@@ -134,6 +134,20 @@ class KVCacheCoordinator(ABC):
         self.group_block_sizes = tuple(
             manager.block_size for manager in self.single_type_managers
         )
+        self._boundary_tracking_managers = tuple(
+            manager
+            for manager in self.single_type_managers
+            if manager.tracks_reachable_boundaries
+        )
+        self.shared_in_flight_reserve_blocks = sum(
+            manager.shared_in_flight_reserve_blocks(
+                manager.manager_config,
+                manager.block_size,
+                max_in_flight_tokens,
+                max_model_len,
+            )
+            for manager in self.single_type_managers
+        )
 
         # A positive retention interval must be a multiple of the base hit granularity
         # (``scheduler_block_size``) to land on real cache-hit boundaries.
@@ -220,6 +234,61 @@ class KVCacheCoordinator(ABC):
                     prefill_end=prefill_end,
                 )
         return num_blocks_to_allocate
+
+    def set_reachable_boundaries(self, request: Request) -> None:
+        """Tell managers which positions `cache_blocks` can keep for `request`."""
+        if not self._boundary_tracking_managers:
+            return
+        boundaries = (
+            *replay_boundaries(
+                request.num_prompt_tokens,
+                num_hash_lookahead_tokens=self.block_pool.num_hash_lookahead_tokens,
+            ),
+            request.shared_prefix_boundary,
+        )
+        for manager in self._boundary_tracking_managers:
+            manager.set_reachable_boundaries(request.request_id, boundaries)
+
+    def get_num_in_flight_share_blocks(
+        self,
+        request_id: str,
+        num_tokens: int,
+        num_computed_tokens: int,
+        num_tokens_main_model: int,
+    ) -> int:
+        """Of the blocks request `request_id` still needs for `num_tokens`, those
+        that back in-flight tokens rather than its own window, summed over
+        groups. Sets of requests share `shared_in_flight_reserve_blocks` for
+        these.
+
+        A group's share comes out of that group's own remaining blocks only: a
+        group with no resident bound (full attention) holds every block until
+        the request finishes, so the shared reserve must not stand in for them.
+        """
+        num_blocks = 0
+        for manager in self.single_type_managers:
+            resident_cap = manager.max_resident_blocks_per_request
+            if resident_cap is None:
+                continue
+            admission_cap = manager.max_admission_blocks_per_request
+            assert admission_cap is not None
+            required = cdiv(num_tokens, manager.block_size)
+            share = min(required, admission_cap) - min(required, resident_cap)
+            # This group's term of `get_num_blocks_to_allocate` under the
+            # admission cap.
+            remaining = manager.get_num_blocks_to_reserve(request_id, num_tokens)
+            if remaining is None:
+                remaining = manager.get_num_blocks_to_allocate(
+                    request_id,
+                    num_tokens,
+                    (),
+                    num_computed_tokens,
+                    num_computed_tokens,
+                    num_tokens_main_model,
+                    apply_admission_cap=True,
+                )
+            num_blocks += min(remaining, share)
+        return num_blocks
 
     def allocate_new_computed_blocks(
         self,
