@@ -154,3 +154,60 @@ DeepSeek was stopped with its configuration preserved. Ergo remains serving on
 127.0.0.1:8000, model ID `ergo-mxfp4`; running/waiting returned to zero.
 Receipts, launch configuration, test output and server log are preserved at
 `/workspace/vllm-main-promotion/ergo-full-load-results/`.
+
+## Routed expert cache: full-model C1 (2026-12-02)
+
+Implementation commits `0d9ef1573d` and `ec2f4223c8` add opt-in
+`--offload-backend ergo_expert_cache`. All other deployment settings above remain
+unchanged. The eager router supplies exact expert IDs; only missed expert rows,
+including quantization and output-normalization scales, are copied from pinned
+DDR into the existing one-layer-sized GPU buffer. A cross-layer LRU protects all
+experts required by the current call. The kernel expert map is separate from EP
+ownership metadata. The default prefetch backend remains available.
+
+Three sequential, non-profiled C1 chat requests, 128 generated tokens each,
+temperature 0, using database indexing / CPU cache locality / asynchronous
+network programming prompts, produced:
+
+| Metric | Whole-layer prefetch | Routed cache |
+| --- | ---: | ---: |
+| Aggregate generated throughput, including reasoning | 3.0137 tok/s | 13.6376 tok/s |
+| Individual throughput | 3.0139 / 3.0140 / 3.0133 | 13.6574 / 13.6447 / 13.6109 |
+| TTFT | 354–365 ms | 302–328 ms |
+| TPOT | 331.5–331.7 ms | 71.20–71.66 ms |
+| Whole-machine H2D bytes per decode token | 146.163 GB | 2.806 GB |
+
+Throughput improved **4.53×**, and measured H2D bytes fell **98.08%**. All three
+128-token outputs consisted of reasoning tokens; this is total generation
+throughput. The independent 8-decode-iteration torch trace shows average per-GPU
+H2D active time falling from 322.03 to 6.23 ms/token. New trace compute time is
+11.62 ms/token and communication-kernel time 59.36 ms/token, including rank wait;
+these are profiling measurements, not a prediction from summing categories.
+CPU routing synchronization and communication are the next optimization targets.
+A post-profile 64-token request completed at 12.41 tok/s. Profiling is stopped;
+Ergo remains active with health 200 and requests drained.
+
+Validation on XZSS:
+
+- Offload policy, generic prefetch, loading and eager BF16 model tests:
+  **38 passed, 4 deselected** (compiled cases excluded from this eager run).
+- Repeated 8-token cache decode tests: **2 passed**.
+- Synthetic packed MXFP4 checkpoint, Marlin, TP1 and TP2/EP2:
+  **2 passed**, exact token IDs and logprobs between cache and prefetch, including
+  repeated requests. No numerical tolerance was added.
+- The same MXFP4 parity test with hidden512/64 experts on TP8/EP8:
+  **1 passed**, exact token IDs and logprobs. Diagnostic fixture is archived.
+
+Full released-model greedy reasoning text was not bitwise repeatable: the first
+cache/reference comparison diverged, so performance acceptance was paused and
+the unchanged old prefetch deployment restored as a control. Three cold-cache
+old-backend repeats also differed, while all answered the arithmetic question
+correctly. This pre-existing full-model repeatability issue remains unresolved;
+the exact synthetic MXFP4 parity results above are separate evidence, not a
+claim of full-checkpoint numerical equivalence.
+
+Reproduction/evidence: `/home/roccen/ergo-expert-cache-20261202/` contains
+`benchmark.py`, launch configuration, source hashes, all test/control logs,
+request events, eight raw traces, and `analyze.py`. Downloaded evidence is at
+`/workspace/vllm-main-promotion/ergo-expert-cache-results/`. Runtime source is an
+isolated checkout; no production repository or system packages were modified.
