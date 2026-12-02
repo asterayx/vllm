@@ -357,3 +357,30 @@ Evidence (micro.py, supervisor, requests/streams, configs, logs, tuning cache)
 is preserved under /home/roccen/ergo-pcie-20261203 and downloaded to the matching
 workspace directory. The first microbenchmark failed because ninja was absent
 from PATH; rerunning with the existing venv/CUDA paths compiled and passed.
+
+## Four-GPU DMA and actual cold-storage NUMA pages (2026-12-03)
+
+Four same-socket processes started behind a shared barrier, each copying2048
+expert rows (35,684,352bytes/row), cycling eight pinned source rows per rank
+(272.25MiB). Timing includes host launch and waits for GPU completion; final
+bytes matched. Aggregate throughput uses the slowest rank duration:
+NUMA0 GPUs0–3:223.516GB/s; NUMA1 GPUs4–7:210.665GB/s. Groups were tested separately,
+not all eight simultaneously. Individual ranks measured52.67–56.36GB/s.
+
+An isolated diagnostic runtime queried actual offloader CPU storage after
+repacking:80storages and18,270,388,224bytes per rank, all pinned. It queried every
+covered4096-byte page via move_pages with nodes=NULL and flags0 (no migration).
+Initial queries included ENOENT; a second diagnostic load recorded initial counts,
+read one byte from each ENOENT page, and repeated the query. All negative statuses
+resolved. Final remote-page counts by GPU0..7 were
+33232/49457/2914/36194/514/0/485/481 out of4,460,544covered pages per rank:
+98.89–100%local. The first load had different remote counts, so placement is not
+strictly reproducible under the current automatic preferred NUMA policy.
+No strict membind or system setting change was applied.
+
+The runtime retains the existing PCIe IPC and pinned-map inference path; audit
+runs once during initialization and writes evidence. Arithmetic/tools passed,
+service active and requests drained. No new throughput gain is claimed.
+Scripts, initial/final per-storage histograms, DMA results and SHA-verified archive:
+/workspace/vllm-main-promotion/ergo-cold-audit-20261203 and remote counterpart.
+The per-layer hot/cold cache and compute/copy overlap remain unimplemented.
