@@ -242,7 +242,9 @@ requires_packed_experts = pytest.mark.skipif(
 @requires_packed_experts
 @pytest.mark.parametrize("fmt", ["nvfp4", "mxfp8"])
 @pytest.mark.parametrize("tile", [8, 16, 32, 64, 128, 256])
-@pytest.mark.parametrize("n,k", [(256, 1024), (2304, 1152), (1152, 2304)])
+@pytest.mark.parametrize(
+    "n,k", [(256, 1024), (2304, 1152), (1152, 2304), (4608, 2304), (4608, 4608)]
+)
 def test_bmm_matches_dequantized_matmul(fmt: str, tile: int, n: int, k: int):
     """Expert GEMM over tile-padded expert segments equals an fp64 matmul of
     the dequantized operands, scaled per row (NVFP4) and rounded to bf16."""
@@ -287,6 +289,77 @@ def test_bmm_matches_dequantized_matmul(fmt: str, tile: int, n: int, k: int):
         plan,
         0,
     )
+
+    if not use_sm100_kernels():
+        # Descriptor capacity changes with batch packing, not GEMM arithmetic.
+        # It must neither change valid rows nor compile another kernel.
+        from triton import knobs
+
+        larger_plan = ExpertPlan(tile, plan.max_ctas + 7, plan.kernels)
+        extra_pad = [0] * (larger_plan.max_ctas - num_tiles)
+        larger_tiles = torch.tensor(
+            experts + extra_pad + limits + extra_pad + [num_tiles, start],
+            dtype=torch.int32,
+            device="cuda",
+        )
+        act_in = swizzle(act_scale)
+        ones = torch.ones(len(counts), device="cuda")
+        compiled = []
+        previous_hook = knobs.runtime.jit_post_compile_hook
+
+        def record_compile(**kwargs):
+            compiled.append(getattr(kwargs.get("fn"), "name", "unknown"))
+            if previous_hook is not None:
+                return previous_hook(**kwargs)
+            return None
+
+        knobs.runtime.jit_post_compile_hook = record_compile
+        try:
+            larger_out = bmm(
+                act,
+                act_in,
+                row_scale,
+                weight_in,
+                scale_in,
+                ones,
+                larger_tiles,
+                larger_plan,
+                0,
+            )
+        finally:
+            knobs.runtime.jit_post_compile_hook = previous_hook
+        valid_rows = torch.tensor([r for r, _ in rows], device="cuda")
+        torch.testing.assert_close(
+            larger_out[valid_rows], out[valid_rows], atol=0, rtol=0
+        )
+        assert not compiled, compiled
+
+    if nvfp4 and n == 4608 and not use_sm100_kernels():
+        # Preserve the original accumulation exactly for Small's new tiles.
+        baseline = torch.empty_like(out)
+        moe_sm120._expert_gemm[
+            (plan.max_ctas, triton.cdiv(tile, 32), triton.cdiv(n, 64))
+        ](
+            act,
+            swizzle(act_scale),
+            row_scale,
+            weight,
+            weight_scale,
+            torch.ones(len(counts), device="cuda"),
+            baseline,
+            tiles,
+            MAX_CTAS=plan.max_ctas,
+            N=n,
+            K=k,
+            TILE=tile,
+            BM=32,
+            BN=64,
+            BK=512,
+            num_warps=4,
+            num_stages=2,
+        )
+        valid = torch.tensor([r for r, _ in rows], device="cuda")
+        torch.testing.assert_close(out[valid], baseline[valid], atol=0, rtol=0)
 
     dequant = dequant_nvfp4 if nvfp4 else dequant_mxfp8
     index = torch.tensor([r for r, _ in rows], device="cuda")

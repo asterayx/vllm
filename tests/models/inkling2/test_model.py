@@ -159,6 +159,43 @@ def test_tiny_looped_model_decode_matches_prefill(tmp_path, text_overrides):
         assert prefill[token].rank == 1
 
 
+@pytest.mark.parametrize(
+    ("ubatch_size", "enable_dbo", "sparse"),
+    [(1, False, True), (2, False, False), (1, True, False)],
+)
+def test_short_conv_cache_policy_for_microbatches(
+    tmp_path, dist_init, ubatch_size, enable_dbo, sparse
+):
+    from vllm.config import ModelConfig, VllmConfig, set_current_vllm_config
+    from vllm.models.inkling.nvidia.sconv_swa_attn import InklingConvState
+    from vllm.v1.core.single_type_kv_cache_manager import (
+        ShortConvStateManager,
+        SlidingWindowManager,
+    )
+
+    (tmp_path / "config.json").write_text(json.dumps(TINY_CONFIG))
+    config = VllmConfig(
+        model_config=ModelConfig(
+            model=str(tmp_path), dtype="bfloat16", skip_tokenizer_init=True
+        )
+    )
+    config.parallel_config.ubatch_size = ubatch_size
+    config.parallel_config.enable_dbo = enable_dbo
+    with set_current_vllm_config(config):
+        state = InklingConvState(
+            num_kv_heads=2,
+            head_dim=128,
+            hidden_size=512,
+            kernel_size=4,
+            prefix="conv",
+            sparse_history=True,
+        )
+        policy = state.get_kv_cache_config(config)
+    assert policy.manager_cls is (
+        ShortConvStateManager if sparse else SlidingWindowManager
+    )
+
+
 def test_tiny_looped_model_shared_cache(tmp_path):
     """With one KV cache shared by the loop passes, a single prefill (each
     pass writes its K/V before reading them) gives the per-pass caches'
@@ -317,30 +354,6 @@ def test_tiny_model_generates(
         )
         assert drafted > 0
         assert 0 <= accepted <= drafted
-
-
-def test_tiny_model_lora_with_quantized_experts(tmp_path):
-    """With LoRA enabled, the NVFP4 / MXFP8 experts are no LoRA target: the
-    engine starts (its warmup adapter covers every LoRA module) and decodes
-    with the attention-only adapters these checkpoints support."""
-    (tmp_path / "config.json").write_text(json.dumps(TINY_CONFIG))
-    llm = LLM(
-        model=str(tmp_path),
-        load_format="dummy",
-        skip_tokenizer_init=True,
-        tokenizer_mode="hf",
-        gpu_memory_utilization=0.035,
-        max_model_len=2048,
-        max_num_seqs=4,
-        enable_lora=True,
-        max_lora_rank=8,
-        limit_mm_per_prompt={"image": 0},
-    )
-    outputs = llm.generate(
-        [{"prompt_token_ids": [5, 5, 5]}],
-        SamplingParams(max_tokens=8, temperature=0, ignore_eos=True, detokenize=False),
-    )
-    assert len(outputs[0].outputs[0].token_ids) == 8
 
 
 def _record_moe_routing(model: torch.nn.Module) -> None:

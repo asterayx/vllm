@@ -104,6 +104,10 @@ class BlockHashToBlockMap:
         self._dup_ids.clear()
 
 
+# The first block the pool hands out after the null block.
+DISCARD_BLOCK_ID = 1
+
+
 class BlockPool:
     """BlockPool that manages KVCacheBlocks.
     It provides methods to allocate, free and cache the kv cache blocks. The
@@ -163,6 +167,8 @@ class BlockPool:
         # avoid freeing it.
         self.null_block = self.free_block_queue.popleft()
         self.null_block.is_null = True
+        self._discard_block: KVCacheBlock | None = None
+        self._num_reserved_blocks = 1
 
         self.enable_kv_cache_events = enable_kv_cache_events
         self.kv_event_queue: list[KVCacheEvent] = []
@@ -171,6 +177,20 @@ class BlockPool:
         # Callbacks for blocks released with ``unpin_blocks`` whose contents
         # are still being read until the pool reuses them.
         self._reuse_watchers: dict[int, Callable[[KVCacheBlock], None]] = {}
+
+    @property
+    def discard_block(self) -> KVCacheBlock:
+        """A reserved block for KV writes that no step reads back.
+
+        Attention kernels may load the null block in a tile straddling their
+        window, so it must not take arbitrary data; nothing reads this block.
+        """
+        if self._discard_block is None:
+            self._discard_block = self.free_block_queue.popleft()
+            assert self._discard_block.block_id == DISCARD_BLOCK_ID
+            self._discard_block.is_null = True
+            self._num_reserved_blocks += 1
+        return self._discard_block
 
     def get_cached_block(
         self, block_hash: BlockHash, kv_cache_group_ids: list[int]
@@ -748,6 +768,20 @@ class BlockPool:
                 released.append(block)
         self.free_block_queue.append_n(released)
 
+    def deprioritize_blocks(self, blocks: Iterable[KVCacheBlock]) -> None:
+        """Deprioritize free blocks so they are evicted after uncached blocks
+        but before normal LRU-cached blocks, in FIFO order.
+
+        Blocks still referenced (`ref_cnt > 0`) or not in the free queue are
+        left unchanged.
+        """
+        moved: list[KVCacheBlock] = []
+        for block in blocks:
+            if block.ref_cnt == 0 and block.prev_free_block is not None:
+                self.free_block_queue.remove(block)
+                moved.append(block)
+        self.free_block_queue.insert_before_cached(moved)
+
     def _maybe_evict_cached_block(self, block: KVCacheBlock) -> bool:
         """If a block is cached in `cached_block_hash_to_block`, we reset its hash
         metadata and evict it from the cache.
@@ -869,11 +903,12 @@ class BlockPool:
 
         """
         num_used_blocks = self.num_gpu_blocks - self.get_num_free_blocks()
-        if num_used_blocks != 1:  # The null block is always marked as used
+        # The reserved blocks are always marked as used.
+        if num_used_blocks != self._num_reserved_blocks:
             logger.warning(
                 "Failed to reset prefix cache because some "
                 "blocks (%d) are not freed yet",
-                num_used_blocks - 1,
+                num_used_blocks - self._num_reserved_blocks,
             )
             return False
 
@@ -889,6 +924,7 @@ class BlockPool:
         # Remove all hashes from all blocks.
         for block in self.blocks:
             block.reset_hash()
+        self.free_block_queue.reset_cached_head()
 
         if self.metrics_collector:
             self.metrics_collector.reset()
@@ -909,6 +945,16 @@ class BlockPool:
         """
         return self.free_block_queue.num_free_blocks
 
+    def get_num_uncached_free_blocks(self, limit: int) -> int:
+        """Count, up to `limit`, the leading uncached free blocks that
+        `get_new_blocks` hands out before any cached prefix block."""
+        count = 0
+        for block in self.free_block_queue.iter_blocks_after(None):
+            if count >= limit or block.block_hash is not None:
+                break
+            count += 1
+        return count
+
     def get_usage(self) -> float:
         """Get the KV cache usage.
 
@@ -916,8 +962,7 @@ class BlockPool:
             The KV cache usage (between 0.0 and 1.0).
 
         """
-        # Subtract 1 to account for null block.
-        total_gpu_blocks = self.num_gpu_blocks - 1
+        total_gpu_blocks = self.num_gpu_blocks - self._num_reserved_blocks
         if not total_gpu_blocks:
             return 0
         return 1.0 - (self.get_num_free_blocks() / total_gpu_blocks)

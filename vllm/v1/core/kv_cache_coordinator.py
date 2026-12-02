@@ -19,7 +19,6 @@ from vllm.v1.core.single_type_kv_cache_manager import (
     create_single_type_manager,
 )
 from vllm.v1.kv_cache_interface import (
-    AttentionSpec,
     KVCacheConfig,
     get_reusable_prefix_length,
     prefix_lookup_groups,
@@ -94,7 +93,6 @@ class KVCacheCoordinator(ABC):
         enable_caching: bool,
         enable_kv_cache_events: bool,
         dcp_world_size: int,
-        pcp_world_size: int,
         scheduler_block_size: int,
         hash_block_size: int,
         metrics_collector: KVCacheMetricsCollector | None = None,
@@ -127,7 +125,6 @@ class KVCacheCoordinator(ABC):
                 enable_caching=enable_caching,
                 kv_cache_group_id=i,
                 dcp_world_size=dcp_world_size,
-                pcp_world_size=pcp_world_size,
                 scheduler_block_size=self.scheduler_block_size,
                 needs_kv_cache_zeroing=self.kv_cache_config.needs_kv_cache_zeroing,
                 retention_interval=kv_cache_config.prefix_cache_retention_interval,
@@ -136,6 +133,20 @@ class KVCacheCoordinator(ABC):
         )
         self.group_block_sizes = tuple(
             manager.block_size for manager in self.single_type_managers
+        )
+        self._boundary_tracking_managers = tuple(
+            manager
+            for manager in self.single_type_managers
+            if manager.tracks_reachable_boundaries
+        )
+        self.shared_in_flight_reserve_blocks = sum(
+            manager.shared_in_flight_reserve_blocks(
+                manager.manager_config,
+                manager.block_size,
+                max_in_flight_tokens,
+                max_model_len,
+            )
+            for manager in self.single_type_managers
         )
 
         # A positive retention interval must be a multiple of the base hit granularity
@@ -223,6 +234,61 @@ class KVCacheCoordinator(ABC):
                     prefill_end=prefill_end,
                 )
         return num_blocks_to_allocate
+
+    def set_reachable_boundaries(self, request: Request) -> None:
+        """Tell managers which positions `cache_blocks` can keep for `request`."""
+        if not self._boundary_tracking_managers:
+            return
+        boundaries = (
+            *replay_boundaries(
+                request.num_prompt_tokens,
+                num_hash_lookahead_tokens=self.block_pool.num_hash_lookahead_tokens,
+            ),
+            request.shared_prefix_boundary,
+        )
+        for manager in self._boundary_tracking_managers:
+            manager.set_reachable_boundaries(request.request_id, boundaries)
+
+    def get_num_in_flight_share_blocks(
+        self,
+        request_id: str,
+        num_tokens: int,
+        num_computed_tokens: int,
+        num_tokens_main_model: int,
+    ) -> int:
+        """Of the blocks request `request_id` still needs for `num_tokens`, those
+        that back in-flight tokens rather than its own window, summed over
+        groups. Sets of requests share `shared_in_flight_reserve_blocks` for
+        these.
+
+        A group's share comes out of that group's own remaining blocks only: a
+        group with no resident bound (full attention) holds every block until
+        the request finishes, so the shared reserve must not stand in for them.
+        """
+        num_blocks = 0
+        for manager in self.single_type_managers:
+            resident_cap = manager.max_resident_blocks_per_request
+            if resident_cap is None:
+                continue
+            admission_cap = manager.max_admission_blocks_per_request
+            assert admission_cap is not None
+            required = cdiv(num_tokens, manager.block_size)
+            share = min(required, admission_cap) - min(required, resident_cap)
+            # This group's term of `get_num_blocks_to_allocate` under the
+            # admission cap.
+            remaining = manager.get_num_blocks_to_reserve(request_id, num_tokens)
+            if remaining is None:
+                remaining = manager.get_num_blocks_to_allocate(
+                    request_id,
+                    num_tokens,
+                    (),
+                    num_computed_tokens,
+                    num_computed_tokens,
+                    num_tokens_main_model,
+                    apply_admission_cap=True,
+                )
+            num_blocks += min(remaining, share)
+        return num_blocks
 
     def allocate_new_computed_blocks(
         self,
@@ -359,7 +425,11 @@ class KVCacheCoordinator(ABC):
         pools = dict.fromkeys(
             manager.block_pool for manager in self.single_type_managers
         )
-        return all([pool.reset_prefix_cache() for pool in pools])
+        if not all([pool.reset_prefix_cache() for pool in pools]):
+            return False
+        for manager in self.single_type_managers:
+            manager.reset_prefix_cache()
+        return True
 
     def free(self, request: Request) -> None:
         """Free the blocks for the request.
@@ -460,7 +530,6 @@ class KVCacheCoordinatorNoPrefixCache(KVCacheCoordinator):
         max_in_flight_tokens: int,
         enable_kv_cache_events: bool,
         dcp_world_size: int,
-        pcp_world_size: int,
         scheduler_block_size: int,
         hash_block_size: int,
         metrics_collector: KVCacheMetricsCollector | None = None,
@@ -473,7 +542,6 @@ class KVCacheCoordinatorNoPrefixCache(KVCacheCoordinator):
             False,
             enable_kv_cache_events,
             dcp_world_size=dcp_world_size,
-            pcp_world_size=pcp_world_size,
             scheduler_block_size=scheduler_block_size,
             hash_block_size=hash_block_size,
             metrics_collector=metrics_collector,
@@ -507,7 +575,6 @@ class UnitaryKVCacheCoordinator(KVCacheCoordinator):
         enable_caching: bool,
         enable_kv_cache_events: bool,
         dcp_world_size: int,
-        pcp_world_size: int,
         scheduler_block_size: int,
         hash_block_size: int,
         metrics_collector: KVCacheMetricsCollector | None = None,
@@ -520,7 +587,6 @@ class UnitaryKVCacheCoordinator(KVCacheCoordinator):
             enable_caching,
             enable_kv_cache_events,
             dcp_world_size=dcp_world_size,
-            pcp_world_size=pcp_world_size,
             scheduler_block_size=scheduler_block_size,
             hash_block_size=hash_block_size,
             metrics_collector=metrics_collector,
@@ -529,7 +595,6 @@ class UnitaryKVCacheCoordinator(KVCacheCoordinator):
         self.group_block_size = self.kv_cache_config.kv_cache_groups[0].block_size
         self.manager_config = self.kv_cache_config.kv_cache_groups[0].manager_config
         self.dcp_world_size = self.single_type_managers[0].dcp_world_size
-        self.pcp_world_size = pcp_world_size
         self.block_size = self.single_type_managers[0].block_size
         # For models using only Mamba, block_size is set to max_model_len when
         # prefix caching is disabled, and hash_block_size validation is skipped.
@@ -555,7 +620,6 @@ class UnitaryKVCacheCoordinator(KVCacheCoordinator):
             manager_config=self.manager_config,
             alignment_tokens=self.block_size,
             dcp_world_size=self.dcp_world_size,
-            pcp_world_size=self.pcp_world_size,
             num_request_tokens=num_request_tokens,
         )
         # Single group: nothing "uncached common" -- no other group to lag it.
@@ -575,7 +639,6 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
         enable_caching: bool,
         enable_kv_cache_events: bool,
         dcp_world_size: int,
-        pcp_world_size: int,
         scheduler_block_size: int,
         hash_block_size: int,
         metrics_collector: KVCacheMetricsCollector | None = None,
@@ -589,7 +652,6 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
             enable_caching,
             enable_kv_cache_events,
             dcp_world_size=dcp_world_size,
-            pcp_world_size=pcp_world_size,
             scheduler_block_size=scheduler_block_size,
             hash_block_size=hash_block_size,
             metrics_collector=metrics_collector,
@@ -618,18 +680,11 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
             f"hash_block_size. block_sizes={cacheable_block_sizes}, "
             f"hash_block_size={hash_block_size}"
         )
-        for g in kv_cache_config.kv_cache_groups:
-            replicated = not g.dcp_sharded
-            if pcp_world_size > 1:
+        if dcp_world_size > 1:
+            for g in kv_cache_config.kv_cache_groups:
                 assert issubclass(g.manager_cls, FullAttentionManager) or (
-                    replicated
-                    and all(
-                        isinstance(spec, AttentionSpec)
-                        for spec in g.kv_cache_specs.values()
-                    )
-                ), "PCP only supports full attention and replicated draft groups."
-            if dcp_world_size > 1:
-                assert issubclass(g.manager_cls, FullAttentionManager) or replicated, (
+                    not g.dcp_sharded
+                ), (
                     "DCP with hybrid KV cache layouts only supports "
                     "full-attention, Mamba, and replicated draft groups, got: "
                     f"{g.manager_cls.__name__}."
@@ -767,9 +822,6 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
                     dcp_world_size=self.single_type_managers[
                         first_group_id
                     ].dcp_world_size,
-                    pcp_world_size=self.single_type_managers[
-                        first_group_id
-                    ].pcp_world_size,
                     num_request_tokens=num_request_tokens,
                 )
                 curr_hit_length = _new_hit_length
@@ -837,7 +889,6 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
                 manager_config=manager_config,
                 alignment_tokens=self._cache_hit_alignment_tokens,
                 dcp_world_size=manager.dcp_world_size,
-                pcp_world_size=manager.pcp_world_size,
                 num_request_tokens=num_request_tokens,
             )
             for gid, blks in zip(group_ids, blocks):
@@ -854,7 +905,6 @@ def get_kv_cache_coordinator(
     enable_caching: bool,
     enable_kv_cache_events: bool,
     dcp_world_size: int,
-    pcp_world_size: int,
     scheduler_block_size: int,
     hash_block_size: int,
     metrics_collector: KVCacheMetricsCollector | None = None,
@@ -868,7 +918,6 @@ def get_kv_cache_coordinator(
             max_in_flight_tokens,
             enable_kv_cache_events,
             dcp_world_size=dcp_world_size,
-            pcp_world_size=pcp_world_size,
             scheduler_block_size=scheduler_block_size,
             hash_block_size=hash_block_size,
             metrics_collector=metrics_collector,
@@ -882,7 +931,6 @@ def get_kv_cache_coordinator(
             enable_caching,
             enable_kv_cache_events,
             dcp_world_size=dcp_world_size,
-            pcp_world_size=pcp_world_size,
             scheduler_block_size=scheduler_block_size,
             hash_block_size=hash_block_size,
             metrics_collector=metrics_collector,
@@ -895,7 +943,6 @@ def get_kv_cache_coordinator(
         enable_caching,
         enable_kv_cache_events,
         dcp_world_size=dcp_world_size,
-        pcp_world_size=pcp_world_size,
         scheduler_block_size=scheduler_block_size,
         hash_block_size=hash_block_size,
         metrics_collector=metrics_collector,
