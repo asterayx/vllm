@@ -245,3 +245,42 @@ Evidence and reproducible request scripts are under
 `/home/roccen/ergo-features-20261202/` and downloaded to
 `/workspace/vllm-main-promotion/ergo-features-results/`. The prior working launch
 is preserved as `previous-launch.json`. No model implementation was changed.
+
+## Pinned expert-map staging (2026-12-03)
+
+The routed cache previously allocated a CPU expert map and performed a blocking
+H2D map copy on every offloaded layer. Reusing a pinned host map and enqueuing its
+copy on the compute stream removes that wait behind the expert-weight transfers.
+A per-layer CUDA event protects the host source before its next overwrite.
+Router IDs still synchronize to CPU; this change does not remove that dependency.
+
+XZSS paired C1 test: TP8/EP8, Marlin, eager, FP8 KV, configured 1048576 context,
+OMP4, speculation disabled, 3031 input tokens, 256 output tokens, thinking off,
+three requests per configuration with unique cache salts. Median results:
+
+| Metric | Baseline | Pinned map |
+| --- | ---: | ---: |
+| Decode tok/s | 13.8776 | 18.8461 |
+| End-to-end output tok/s | 12.5510 | 16.4931 |
+| TTFT ms | 1992.55 | 1985.16 |
+| TPOT ms | 72.058 | 53.062 |
+
+Decode improved 35.8%; the candidate is retained. Arithmetic and native automatic
+function-call smoke checks passed. Real synthetic MXFP4 model comparisons against
+layer prefetch passed TP1 and TP2 with repeated 32-token requests, asserting exact
+tokens and logprobs:
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 python -m pytest -q tests/models/ergo/test_model.py \
+  -k mxfp4_expert_cache_matches_prefetch
+```
+
+Result: 2 passed, 10 deselected in 33.78 seconds. This extends the previous
+8-token test to exercise more pinned-buffer reuse. Full-checkpoint numerical
+repeatability remains as described above. No actual 1M-token request was sent.
+Raw requests, streams, results, launch configs and logs are preserved under
+`/home/roccen/ergo-route-sync-20261203/` and downloaded to the matching workspace
+folder's `results/`. The initial supervisor stopped after GPU tests because a
+second stop of a collected transient systemd unit returned exit5. The resumed
+supervisor reused the completed baseline and GPU tests, skipping stop for inactive
+units; it did not repeat or discard measurements.

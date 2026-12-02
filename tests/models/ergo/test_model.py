@@ -411,7 +411,7 @@ def test_mxfp4_expert_cache_matches_prefetch(
                 out = llm.llm.generate(
                     prompts,
                     SamplingParams(
-                        max_tokens=8, temperature=0, logprobs=3, detokenize=False
+                        max_tokens=32, temperature=0, logprobs=3, detokenize=False
                     ),
                 )[0].outputs[0]
                 measurements.append((out.token_ids, out.logprobs))

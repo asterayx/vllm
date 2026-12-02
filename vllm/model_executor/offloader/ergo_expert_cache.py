@@ -56,6 +56,9 @@ class ErgoExpertCacheOffloader(PrefetchOffloader):
             raise ValueError("ergo_expert_cache requires offload_prefetch_step=1")
         self.expert_layers = []
         self.ownership = []
+        self.host_maps = []
+        self.host_map_views = []
+        self.map_copy_events = []
         self.calls = self.hits = self.misses = self.copied_bytes = 0
 
     def _hook_module_forward(self, index, module):
@@ -100,6 +103,14 @@ class ErgoExpertCacheOffloader(PrefetchOffloader):
             self.ownership.append(original.cpu().tolist())
             # Do not mutate ExpertMapManager's fixed EP ownership/routing metadata.
             layer.register_buffer("_expert_map", original.clone(), persistent=False)
+            host_map = torch.empty(
+                original.shape, dtype=original.dtype, pin_memory=True
+            )
+            self.host_maps.append(host_map)
+            self.host_map_views.append(host_map.numpy())
+            event = torch.cuda.Event()
+            event.record(torch.cuda.current_stream(offloader.device))
+            self.map_copy_events.append(event)
         self.slots = ExpertSlots(self.expert_layers[0].local_num_experts)
         self.buffer_pool = StaticBufferPool(infos, 1, self.module_offloaders[0].device)
         for offloader in self.module_offloaders:
@@ -129,13 +140,17 @@ class ErgoExpertCacheOffloader(PrefetchOffloader):
                     self.copied_bytes += source.numel() * source.element_size()
             else:
                 self.hits += 1
-        mapping = [-1] * len(ownership)
+        # Protect the pinned source before reuse, even if the caller changes streams.
+        self.map_copy_events[index].synchronize()
+        mapping = self.host_map_views[index]
+        mapping.fill(-1)
         local_slots = {expert: slot for expert, slot, _ in placements}
         for global_id in global_ids:
             if global_id >= 0 and ownership[global_id] in local_slots:
                 mapping[global_id] = local_slots[ownership[global_id]]
         target = self.expert_layers[index].expert_map
-        target.copy_(torch.tensor(mapping, dtype=target.dtype), non_blocking=False)
+        target.copy_(self.host_maps[index], non_blocking=True)
+        self.map_copy_events[index].record(torch.cuda.current_stream(target.device))
         self.calls += 1
         if self.calls % 512 == 0:
             logger.info("[ErgoExpertCache] Stats: %s", self.cache_stats())
