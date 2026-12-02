@@ -203,3 +203,92 @@ def test_ergo_unexpected_tensor_raises_value_error(tmp_path, name, match) -> Non
     model = _initialize_ergo(tmp_path)
     with pytest.raises(ValueError, match=match):
         model.load_weights([(name, torch.ones(4, 64, 4, dtype=torch.uint8))])
+
+
+@requires_cuda
+@pytest.mark.parametrize("prefetch_step", [1, 2])
+def test_marlin_repacked_weights_survive_ddr_prefetch(prefetch_step):
+    """Real MXFP4 repacking followed by CPU storage refresh and buffer reuse."""
+    from vllm.model_executor.model_loader.utils import device_loading_context
+    from vllm.model_executor.offloader.base import get_offloader, set_offloader
+    from vllm.model_executor.offloader.prefetch import PrefetchOffloader
+
+    class ExpertWeights(nn.Module):
+        def __init__(self, seed):
+            super().__init__()
+            self.params_dtype = torch.bfloat16
+            generator = torch.Generator(device="cuda").manual_seed(seed)
+            for name, rows, cols in (("w13", 128, 256), ("w2", 256, 128)):
+                self.register_parameter(
+                    name + "_weight",
+                    nn.Parameter(
+                        torch.randint(
+                            0,
+                            256,
+                            (2, rows, cols // 2),
+                            generator=generator,
+                            device="cuda",
+                            dtype=torch.uint8,
+                        ),
+                        requires_grad=False,
+                    ),
+                )
+                self.register_parameter(
+                    name + "_scale",
+                    nn.Parameter(
+                        torch.full(
+                            (2, rows, cols // 32), 127, device="cuda", dtype=torch.uint8
+                        ),
+                        requires_grad=False,
+                    ),
+                )
+
+        def forward(self, activation):
+            # Snapshot inside the hook: after return, its buffer may immediately
+            # be refilled for a different layer. Compare all bits, not checksums.
+            return (activation + 1, *(p.clone() for p in self.parameters()))
+
+    previous = get_offloader()
+    offloader = PrefetchOffloader(
+        group_size=1,
+        num_in_group=1,
+        prefetch_step=prefetch_step,
+        offload_params=set(),
+        mode="cpu",
+    )
+    set_offloader(offloader)
+    try:
+        layers = offloader.wrap_modules(ExpertWeights(seed) for seed in range(3))
+        expected = []
+        for layer in layers:
+            with device_loading_context(layer, torch.device("cuda")):
+                *prepared, _, _ = prepare_moe_mxfp4_layer_for_marlin(
+                    layer,
+                    layer.w13_weight,
+                    layer.w2_weight,
+                    layer.w13_scale,
+                    layer.w2_scale,
+                    None,
+                    None,
+                )
+                for name, tensor in zip(
+                    ("w13_weight", "w2_weight", "w13_scale", "w2_scale"), prepared
+                ):
+                    setattr(layer, name, nn.Parameter(tensor, requires_grad=False))
+            expected.append([p.detach().cpu().clone() for p in layer.parameters()])
+        offloader.post_init()
+        for _ in range(3):
+            activation = torch.zeros(1, device="cuda")
+            for layer, reference in zip(layers, expected):
+                activation, *snapshots = layer(activation)
+                for actual, wanted in zip(snapshots, reference):
+                    torch.testing.assert_close(actual.cpu(), wanted, rtol=0, atol=0)
+        report = offloader.memory_report()
+        assert [layer["layer"] for layer in report["layers"]] == [0, 1, 2]
+        assert report["gpu_buffer_bytes"] > 0
+        assert report["h2d_payload_bytes_per_sweep"] == sum(
+            p.numel() * p.element_size() for layer in expected for p in layer
+        )
+    finally:
+        torch.cuda.synchronize()
+        set_offloader(previous)

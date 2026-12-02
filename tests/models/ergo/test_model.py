@@ -272,9 +272,15 @@ def _reference_logprobs(
 # Compiled: the Ergo custom ops (fused q/k norm + RoPE, residual norm) inside
 # the torch.compile graph with CUDA graphs.
 @pytest.mark.parametrize("enforce_eager", [True, False])
-@pytest.mark.parametrize("offload_group_size", [0, 1, 2])
+@pytest.mark.parametrize(
+    "offload_group_size,prefetch_step", [(0, 1), (1, 1), (1, 2), (2, 1)]
+)
 def test_prompt_logprobs_match_torch_reference(
-    vllm_runner, tmp_path: Path, enforce_eager: bool, offload_group_size: int
+    vllm_runner,
+    tmp_path: Path,
+    enforce_eager: bool,
+    offload_group_size: int,
+    prefetch_step: int,
 ):
     """Windowed RoPE, NoPE global, dense ReLU² and per-expert-normalized MoE
     layers, loaded from expert slabs, match a torch forward."""
@@ -297,7 +303,7 @@ def test_prompt_logprobs_match_torch_reference(
         moe_backend="triton",
         offload_group_size=offload_group_size,
         offload_num_in_group=1,
-        offload_prefetch_step=1,
+        offload_prefetch_step=prefetch_step,
         offload_params={"feed_forward.experts"},
     ) as llm:
         outputs = llm.llm.generate(

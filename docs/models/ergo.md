@@ -80,3 +80,44 @@ Measure resident versus offloaded output agreement, peak loading VRAM, pinned
 DDR, prefetch stalls, C1 speed, and throughput/TTFT/TPOT at larger concurrency.
 Start at 8K context before increasing context or enabling speculative decoding.
 The current production service is not changed by this branch.
+
+## Prepare and profile without the full checkpoint
+
+`benchmarks/ergo/profile_ddr.py --tiny` creates a small deterministic BF16 Ergo
+checkpoint locally. It needs a free CUDA GPU and the development test dependencies,
+not the downloaded Ergo weights:
+
+```bash
+.venv/bin/python benchmarks/ergo/profile_ddr.py --tiny \
+  --group-size 1 --prefetch-step 2 --eager --output /tmp/ergo-tiny-ddr
+```
+
+Run the same command without `--eager` for compiled execution; use `--group-size 0`
+for the resident baseline. The separate loading regression uses real MXFP4 Marlin
+repacking and checks that the repacked weight and scale bits survive DDR storage
+refresh and repeated circular prefetch:
+
+```bash
+.venv/bin/python -m pytest -v tests/models/ergo/test_loading.py \
+  -k marlin_repacked_weights_survive_ddr_prefetch
+```
+
+For the downloaded model, replace `--tiny` with `--model /path/to/Ergo --tp 8`.
+Compare group sizes 16, 8, 4; prefetch steps 1, 2; batches 1, 8, 32, beginning with
+8K or shorter context. Keep all other settings fixed. Select the smallest amount
+of offload that fits, then tune prefetch and batch size. Run one configuration at
+a time on dedicated GPUs.
+
+The harness writes `measurements.json` from unprofiled runs and captures a separate
+PyTorch trace under `traces/`. Reported output throughput includes prefill time;
+these fixed-length random-token runs isolate performance and do not replace formal
+SLO tests. Use the trace to inspect H2D memcpy duration, compute/copy overlap and
+`wait_prefetch` / `start_prefetch` ordering. CPU duration of a wait operation is
+not GPU stall time; inspect CUDA events and the GPU stream timeline together.
+
+After weight preparation, each rank logs a memory report containing the selected
+layer indices, per-layer payload and storage span, H2D payload per layer sweep,
+and GPU prefetch buffer size. Net weight-storage savings subtract the buffer pool.
+Stride padding is included; allocator rounding, auxiliary backend buffers,
+activations and KV cache are excluded. Capture peak CUDA allocation separately
+when validating full-model fit.

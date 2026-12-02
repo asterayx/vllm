@@ -27,3 +27,24 @@ Not yet executed:
 The cloud Python environment has no torch. XZSS's production service was not
 stopped or replaced; the CPU-only policy tests allocate no GPU memory.
 No GPU speedup or full-checkpoint fit is claimed from these checks.
+
+## Follow-up: loading regressions and observability
+
+- Extended tiny Ergo matrix to prefetch step 2 (three offloaded MoE layers),
+  exercising non-divisible circular buffer ownership in eager and compiled modes.
+- Added real MXFP4 Marlin repacking -> DDR refresh -> three sweeps regression,
+  comparing every weight and scale bit for prefetch steps 1 and 2.
+- Added per-rank post-repack memory reports, stride-aware buffer storage accounting,
+  and a synthetic tiny/full-checkpoint profiling harness. Profiling runs are
+  separate from timed throughput runs.
+- CPU candidate checks on XZSS, with CUDA disabled:
+  `python -m pytest --noconftest -q test_offload.py test_prefetch_candidate.py`:
+  **18 passed, 1 warning in 4.00s**. The warning is the repository's
+  `skip_global_cleanup` marker being unregistered in the isolated test directory.
+  Candidate prefetch module was copied separately and test imports redirected;
+  installed torch/vLLM dependencies were reused without changing the service repo.
+- Same expanded accounting tests against the prior module:
+  **4 failed, 6 passed, 1 warning in 2.03s** (missing `storage_bytes` property).
+- Ruff, compileall, diff whitespace checks and profiling CLI `--help` passed.
+- All eight XZSS GPUs were occupied (roughly 69–71 GB each); no CUDA tests or
+  performance benchmark was run. New CUDA regressions are included in CI selection.

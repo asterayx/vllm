@@ -825,9 +825,12 @@ steps:
     - vllm/models/ergo/
     - vllm/model_executor/offloader/
     - vllm/model_executor/layers/fused_moe/
+    - tests/model_executor/offloader/
     - tests/models/ergo/
   commands:
     - >-
       pytest -v -s
       models/ergo/test_offload.py
       models/ergo/test_model.py
+      models/ergo/test_loading.py
+      model_executor/offloader/test_prefetch.py
