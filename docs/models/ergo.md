@@ -160,3 +160,34 @@ as the reference backend and is not automatically replaced. Compare fixed-input
 outputs and token logprobs before evaluating throughput on a new layout.
 `[ErgoExpertCache] Stats` reports cumulative hits, misses and copied bytes every
 512 routed layer calls (including warmup/profiling calls).
+
+## DSpark, tools and a 1M configured window on XZSS
+
+With the routed expert cache configuration above, the full Ergo deployment can
+use its matching BF16 draft checkpoint and native tool parser:
+
+```bash
+# Add to the routed-cache launch, replacing the existing context/memory options:
+--max-model-len 1048576 \
+--gpu-memory-utilization 0.96 \
+--kv-cache-dtype fp8 \
+--enable-auto-tool-choice \
+--tool-call-parser ergo \
+--speculative-config '{"method":"dspark","model":"/data/Ergo-dspark","num_speculative_tokens":3}'
+```
+
+Use the `ergo` reasoning parser and retain TP8/EP8, eager execution, seq4 and
+batched tokens 1024. This configuration passed startup memory validation on
+XZSS; an actual 1M-token request was intentionally not run. The .95 memory
+budget was slightly insufficient after warmup (4.12 GiB available versus
+4.16 GiB required per rank); .96 passed. Capacity depends on the actual device
+and warmup allocations, so use the engine's memory validation.
+
+Keep the default thinking mode for agent tool calls. The tested automatic tool
+call and tool-result roundtrip passed with `chat_template_kwargs.thinking=true`;
+the initial thinking-disabled probe returned text without calling the tool.
+Code generation can separately use `thinking=false`.
+
+DSpark is enabled but its measured acceptance on the initial code workload was
+low. Enabling speculation alone is not evidence of improved throughput; record
+accepted/drafted tokens and compare non-profiled workloads before tuning width.

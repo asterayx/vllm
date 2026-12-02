@@ -211,3 +211,37 @@ Reproduction/evidence: `/home/roccen/ergo-expert-cache-20261202/` contains
 request events, eight raw traces, and `analyze.py`. Downloaded evidence is at
 `/workspace/vllm-main-promotion/ergo-expert-cache-results/`. Runtime source is an
 isolated checkout; no production repository or system packages were modified.
+
+## DSpark + native tools + configured 1M window (2026-12-02)
+
+User authorized enabling these features, then explicitly replaced the proposed
+actual 1M-token probe with a ~3K code-generation request. No 1M prompt was sent.
+The same runtime source uses `/data/Ergo-dspark` (BF16, 3 speculative tokens),
+`--enable-auto-tool-choice --tool-call-parser ergo`, FP8 KV cache, max model len
+1048576 and GPU utilization .96. TP8/EP8/eager/expert-cache settings are retained.
+The engine reports 1,220,916 KV token capacity and 1.16x concurrency at 1M.
+The initial .95 launch correctly rejected insufficient KV memory after warmup
+(4.12 GiB versus 4.16 GiB required); the .96 launch passed.
+
+Native automatic tool calling with thinking enabled returned
+`get_temperature({"city":"Shanghai"})`; feeding back a synthetic 18 Celsius tool
+result produced the correct final answer. The initial thinking-disabled auto
+probe returned text without a call, which is retained in the evidence.
+
+Code workload: 3031 prompt tokens, 1778 output tokens, thinking disabled,
+182.464 seconds, **9.7444 tok/s**, TTFT 2007.89 ms, TPOT 101.48 ms. The generated
+standalone TTL/LRU cache module parsed successfully and its nine deterministic
+unittests passed locally (`Ran 9 tests in 0.001s`, `OK`).
+
+The code request's metrics delta was 1602 drafts, 4806 proposed/verified tokens,
+175 accepted draft tokens: **3.6413% acceptance**, mean acceptance length
+1.1092 including the bonus token. The three short 128-token thinking C1 runs
+measured 10.1091 / 10.0230 / 9.8294 tok/s (aggregate 9.9858). This feature-enabled
+configuration is slower than the previous 8K/BF16-KV/non-speculative deployment;
+the changes were combined, so this is not an isolated measurement of draft cost.
+Speculation is operational, but its acceptance needs separate investigation.
+
+Evidence and reproducible request scripts are under
+`/home/roccen/ergo-features-20261202/` and downloaded to
+`/workspace/vllm-main-promotion/ergo-features-results/`. The prior working launch
+is preserved as `previous-launch.json`. No model implementation was changed.
