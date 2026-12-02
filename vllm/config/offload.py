@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 
 from vllm.config.utils import CompileFactors, config, get_compile_factors
 
-OffloadBackend = Literal["auto", "uva", "prefetch"]
+OffloadBackend = Literal["auto", "uva", "prefetch", "ergo_expert_cache"]
 
 
 @config
@@ -86,6 +86,7 @@ class OffloadConfig:
       (prefetch if offload_group_size > 0, uva if cpu_offload_gb > 0).
     - "uva": UVA (Unified Virtual Addressing) zero-copy offloading.
     - "prefetch": Async prefetch with group-based layer offloading.
+    - "ergo_expert_cache": Eager Ergo routed-expert paging with shared GPU cache.
     """
 
     uva: UVAOffloadConfig = Field(default_factory=UVAOffloadConfig)
@@ -97,7 +98,10 @@ class OffloadConfig:
     @model_validator(mode="after")
     def validate_offload_config(self) -> "OffloadConfig":
         """Validate offload configuration constraints."""
-        if self.offload_backend == "prefetch" or self.prefetch.offload_group_size > 0:
+        if (
+            self.offload_backend in ("prefetch", "ergo_expert_cache")
+            or self.prefetch.offload_group_size > 0
+        ):
             if self.prefetch.offload_num_in_group > self.prefetch.offload_group_size:
                 raise ValueError(
                     f"offload_num_in_group ({self.prefetch.offload_num_in_group})"

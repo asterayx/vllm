@@ -30,9 +30,10 @@ def validate_ergo_offload(config: "OffloadConfig") -> None:
             "Ergo DDR offload requires --offload-backend prefetch and "
             "--offload-params feed_forward.experts; UVA is not supported."
         )
-    if backend == "prefetch" and config.prefetch.offload_params != {
-        "feed_forward.experts"
-    }:
+    if backend in (
+        "prefetch",
+        "ergo_expert_cache",
+    ) and config.prefetch.offload_params != {"feed_forward.experts"}:
         raise ValueError(
             "Ergo prefetch requires --offload-params feed_forward.experts. "
             "Cross-layer attention norms, router and shared expert must stay "

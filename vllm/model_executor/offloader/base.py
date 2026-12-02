@@ -161,8 +161,15 @@ def create_offloader(offload_config: "OffloadConfig") -> BaseOffloader:
         else:
             return NoopOffloader()
 
-    if backend == "prefetch":
-        return PrefetchOffloader(
+    if backend in ("prefetch", "ergo_expert_cache"):
+        offloader_cls = PrefetchOffloader
+        if backend == "ergo_expert_cache":
+            from vllm.model_executor.offloader.ergo_expert_cache import (
+                ErgoExpertCacheOffloader,
+            )
+
+            offloader_cls = ErgoExpertCacheOffloader
+        return offloader_cls(
             group_size=prefetch.offload_group_size,
             num_in_group=prefetch.offload_num_in_group,
             prefetch_step=prefetch.offload_prefetch_step,

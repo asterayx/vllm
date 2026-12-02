@@ -136,6 +136,19 @@ class ErgoModel(nn.Module, EagleModelMixin):
         super().__init__()
         config: ErgoConfig = vllm_config.model_config.hf_config
         validate_ergo_offload(vllm_config.offload_config)
+        if vllm_config.offload_config.offload_backend == "ergo_expert_cache":
+            parallel = vllm_config.parallel_config
+            if (
+                not vllm_config.model_config.enforce_eager
+                or parallel.enable_eplb
+                or parallel.use_sequence_parallel_moe
+                or parallel.data_parallel_size != 1
+                or parallel.all2all_backend != "allgather_reducescatter"
+            ):
+                raise ValueError(
+                    "ergo_expert_cache requires eager, fixed EP, DP1, no sequence "
+                    "parallel MoE, and allgather_reducescatter"
+                )
         self.config = config
         self.dtype = vllm_config.model_config.dtype
         self.start_layer = 0

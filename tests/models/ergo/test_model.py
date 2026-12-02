@@ -271,9 +271,14 @@ def _reference_logprobs(
 
 # Compiled: the Ergo custom ops (fused q/k norm + RoPE, residual norm) inside
 # the torch.compile graph with CUDA graphs.
-@pytest.mark.parametrize("enforce_eager", [True, False])
 @pytest.mark.parametrize(
-    "offload_group_size,prefetch_step", [(0, 1), (1, 1), (1, 2), (2, 1)]
+    "enforce_eager,offload_group_size,prefetch_step,offload_backend",
+    [
+        (eager, group, step, "auto")
+        for eager in (True, False)
+        for group, step in ((0, 1), (1, 1), (1, 2), (2, 1))
+    ]
+    + [(True, 1, 1, "ergo_expert_cache"), (True, 2, 1, "ergo_expert_cache")],
 )
 def test_prompt_logprobs_match_torch_reference(
     vllm_runner,
@@ -281,6 +286,7 @@ def test_prompt_logprobs_match_torch_reference(
     enforce_eager: bool,
     offload_group_size: int,
     prefetch_step: int,
+    offload_backend: str,
 ):
     """Windowed RoPE, NoPE global, dense ReLU² and per-expert-normalized MoE
     layers, loaded from expert slabs, match a torch forward."""
@@ -301,6 +307,8 @@ def test_prompt_logprobs_match_torch_reference(
         enable_prefix_caching=False,
         # The BF16 experts that run the per-expert-norm hook.
         moe_backend="triton",
+        offload_backend=offload_backend,
+        all2all_backend="allgather_reducescatter",
         offload_group_size=offload_group_size,
         offload_num_in_group=1,
         offload_prefetch_step=prefetch_step,
@@ -308,17 +316,28 @@ def test_prompt_logprobs_match_torch_reference(
     ) as llm:
         outputs = llm.llm.generate(
             [TokensPrompt(prompt_token_ids=p) for p in prompts],
-            SamplingParams(max_tokens=1, prompt_logprobs=0, detokenize=False),
+            SamplingParams(
+                max_tokens=8 if offload_backend == "ergo_expert_cache" else 1,
+                temperature=0,
+                prompt_logprobs=0,
+                detokenize=False,
+            ),
         )
         # Re-enter the circular prefetch schedule with the same real weights.
         # Prefix caching is disabled, so this repeats every layer's computation.
         if offload_group_size:
             repeated = llm.llm.generate(
                 [TokensPrompt(prompt_token_ids=p) for p in prompts],
-                SamplingParams(max_tokens=1, prompt_logprobs=0, detokenize=False),
+                SamplingParams(
+                    max_tokens=8 if offload_backend == "ergo_expert_cache" else 1,
+                    temperature=0,
+                    prompt_logprobs=0,
+                    detokenize=False,
+                ),
             )
             for first, second in zip(outputs, repeated):
                 assert first.prompt_logprobs == second.prompt_logprobs
+                assert first.outputs[0].token_ids == second.outputs[0].token_ids
 
     num_checked = 0
     for prompt, output in zip(prompts, outputs):

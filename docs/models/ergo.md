@@ -133,3 +133,29 @@ and GPU prefetch buffer size. Net weight-storage savings subtract the buffer poo
 Stride padding is included; allocator rounding, auxiliary backend buffers,
 activations and KV cache are excluded. Capture peak CUDA allocation separately
 when validating full-model fit.
+
+
+## Routed expert cache (experimental eager backend)
+
+Replace `--offload-backend prefetch` in the example with
+`--offload-backend ergo_expert_cache`. Keep `--enforce-eager`,
+`--offload-prefetch-step 1`, and `--all2all-backend allgather_reducescatter`.
+The same layer-group selection and expert-only selector apply. This backend
+requires DP1, fixed expert placement, and no sequence-parallel MoE or EPLB.
+
+Unlike whole-layer prefetch, the cache consumes the exact top-k IDs produced by
+the existing router, then copies only missing local experts from pinned DDR.
+One shared buffer holds as many expert rows as a single EP rank's local layer
+(32 for the released checkpoint with EP8). Cache keys include both layer and
+expert identity. LRU eviction protects every expert required by the current
+invocation; prefill can use the full buffer without truncating the routed set.
+The original EP ownership remains fixed, while the kernel-facing expert map
+addresses cache slots, including each expert's output-normalization scales.
+
+Routing IDs are synchronized to CPU for this initial implementation. Copies,
+slot replacement, map updates and computation are ordered on the same CUDA
+stream. CUDA graph capture is rejected. Whole-layer prefetch remains available
+as the reference backend and is not automatically replaced. Compare fixed-input
+outputs and token logprobs before evaluating throughput on a new layout.
+`[ErgoExpertCache] Stats` reports cumulative hits, misses and copied bytes every
+512 routed layer calls (including warmup/profiling calls).
