@@ -722,6 +722,10 @@ class _CpuParamOffloader(_BaseParamOffloader):
         # Point param.data to CPU storage - this allows weight loading to work
         # and frees GPU memory when the original GPU tensor is garbage collected
         param.data = self._cpu_storage
+        # Until post_init the parameter owns the CPU storage. Holding a second
+        # reference here would retain every pre-repack tensor while the loader
+        # replaces parameters with their processed CPU tensors.
+        self._cpu_storage = None
 
     def _update_cpu_storage_from_param(self) -> None:
         """Update _cpu_storage from current param.data, ensuring pinned memory.
@@ -753,8 +757,15 @@ class _CpuParamOffloader(_BaseParamOffloader):
             else:
                 self._cpu_storage = param.data
         else:
-            # param.data is on GPU - copy to existing CPU storage
-            assert self._cpu_storage is not None
+            # A processor may leave the parameter on GPU. Snapshot its final
+            # layout instead of retaining the pre-processing CPU allocation.
+            self._cpu_storage = torch.empty_strided(
+                size=param.data.size(),
+                stride=param.data.stride(),
+                dtype=param.data.dtype,
+                device="cpu",
+                pin_memory=should_pin_memory(),
+            )
             self._cpu_storage.copy_(param.data)
 
     def assign_static_buffer(self, gpu_buffer: torch.Tensor) -> None:

@@ -104,3 +104,53 @@ returned HTTP 200; completion generated 4 tokens. Running/waiting both returned
 to zero; all eight GPU workers were present. Service MainPID is 2034764.
 The production repository remained clean. Recovery receipt:
 `/workspace/vllm-main-promotion/ergo-gpu-results/results/service-restored.json`.
+
+
+## Full released checkpoint bring-up (2026-12-02)
+
+Source: `1f3b5e33d6` plus the CPU-storage lifetime fix in this change.
+Isolated repo: `/home/roccen/ergo-load-20261202/repo`; model: `/data/Ergo`.
+Preflight verified all 65 safetensors files against index entries, header offsets
+and file sizes: 1,275 tensors, 583.002 GiB payload. This is a structural check.
+
+The first load was interrupted before repacking to address host-memory lifetime:
+`_CpuParamOffloader` retained the original pinned CPU tensors while the loader
+replaced parameters with repacked CPU tensors. The parameter now owns its initial
+CPU storage until post-init synchronization, allowing old storage to be released
+as each parameter is replaced. If a processor leaves a parameter on GPU, sync
+allocates a CPU snapshot using its final shape/stride/dtype.
+
+After the fix, with `PYTHONPATH` set to this isolated repo and CUDA device 0:
+
+```bash
+/home/roccen/vllm-issue61-20261127/repo/.venv/bin/python -m pytest -q \
+  tests/models/ergo/test_offload.py \
+  tests/model_executor/offloader/test_prefetch.py \
+  tests/models/ergo/test_loading.py
+```
+
+Result: **30 passed, 49 warnings in 19.93s**.
+
+The full checkpoint then loaded and completed Marlin repacking. Configuration:
+TP8 + EP8, `allgather_reducescatter`, Marlin, eager, 8192 context, seq4,
+batched tokens 1024, GPU utilization 0.90; prefetch group4/num1/step1,
+selector `feed_forward.experts`, reasoning parser `ergo`.
+EP is required because expert output RMSNorm precedes the top-k weighted sum.
+
+Post-repack per-rank report: 16 offloaded layers, 18,270,388,224 bytes pinned
+expert storage / H2D per full sweep, 1,141,899,264-byte shared GPU buffer,
+17,128,488,960-byte net GPU expert-weight savings. GPU usage after startup was
+63,926–63,945 MiB per card. After the generation check, host memory available
+was 65 GiB, with 136 GiB shared/pinned storage reported by `free`.
+
+Service `ergo-mxfp4-8000` is active; `/health` returns 200. A real OpenAI chat
+request (temperature 0, max_tokens 256) asked `What is 17 + 25? Give a brief answer.`
+and returned `42`, finish_reason `stop`, HTTP 200. Usage: 63 prompt tokens,
+49 generated tokens including 45 reasoning tokens; request wall time 16.305 s.
+This is a successful full-model serving smoke check; accuracy evaluation and
+formal throughput/concurrency measurement remain outstanding.
+
+DeepSeek was stopped with its configuration preserved. Ergo remains serving on
+127.0.0.1:8000, model ID `ergo-mxfp4`; running/waiting returned to zero.
+Receipts, launch configuration, test output and server log are preserved at
+`/workspace/vllm-main-promotion/ergo-full-load-results/`.

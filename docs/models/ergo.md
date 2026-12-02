@@ -7,21 +7,28 @@ is disabled by default.
 
 ## Enable selective offloading
 
-For an eight-GPU CUDA system, the following is a **validation starting point**;
-full-checkpoint MXFP4/SM120 qualification is still pending:
+The following configuration loaded the full checkpoint and served a real chat
+request on eight RTX PRO 5000 72 GB GPUs (SM120):
 
 ```bash
 vllm serve Amazon-FMR/Ergo \
   --tensor-parallel-size 8 \
+  --enable-expert-parallel \
+  --moe-backend marlin \
   --max-model-len 8192 \
+  --max-num-seqs 4 \
+  --max-num-batched-tokens 1024 \
+  --gpu-memory-utilization 0.90 \
+  --enforce-eager \
+  --reasoning-parser ergo \
   --offload-backend prefetch \
-  --offload-group-size 8 \
+  --offload-group-size 4 \
   --offload-num-in-group 1 \
   --offload-prefetch-step 1 \
   --offload-params feed_forward.experts
 ```
 
-For 64 decoder layers, this selects layers 7, 15, 23, 31, 39, 47, 55, 63
+For 64 decoder layers, this selects 16 layers: 3, 7, 11, ..., 63
 (zero-based). Only their routed experts, including expert quantization scales
 and output-normalization scales, move to pinned host DDR. The router, shared
 expert, attention and cross-layer normalization remain on GPU. This is weight
@@ -29,7 +36,9 @@ offloading: computation still runs on GPU, and KV cache is not offloaded.
 
 Use the existing MXFP4 backend selection; do not reinterpret MXFP4 as NVFP4.
 The upstream Ergo implementation does not yet implement pipeline parallelism;
-use tensor parallelism for this bring-up, not TP4/PP2.
+use TP8 with expert parallelism for this bring-up, not TP4/PP2.
+Ergo normalizes each expert output before the top-k sum, so TP > 1 requires
+`--enable-expert-parallel` to keep each expert output complete on its owning rank.
 
 Ergo reads the next layer's attention-normalization weights from the preceding
 layer. Whole-layer offloading would read them outside the owning layer's
