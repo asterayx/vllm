@@ -191,3 +191,23 @@ Code generation can separately use `thinking=false`.
 DSpark is enabled but its measured acceptance on the initial code workload was
 low. Enabling speculation alone is not evidence of improved throughput; record
 accepted/drafted tokens and compare non-profiled workloads before tuning width.
+
+## PCIe IPC all-reduce with eager decode
+
+The optional FlashInfer PCIe IPC backend can also initialize in eager mode.
+When CUDA Graph capture sizes are absent, it prepares decode batches from one
+through `max_num_seqs`, capped by
+`VLLM_ALLREDUCE_FLASHINFER_PCIE_IPC_MAX_TOKENS` when set. To limit this experiment
+to the small decode reductions on the eight-GPU Ergo deployment:
+
+```bash
+export VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1
+export VLLM_ALLREDUCE_FLASHINFER_PCIE_IPC_MAX_TOKENS=4
+```
+
+Keep the serving command's `--enforce-eager` and other model settings unchanged.
+FlashInfer must provide `PcieIpcAllReduceWorkspace`. Initialization autotunes the
+prepared shapes; verify the `Initialized FlashInfer PCIe IPC all-reduce` log.
+Unsupported shapes, including larger prefill reductions, retain the existing
+backend fallback. Measure end-to-end generation before retaining the option.
+Unset these environment variables to return to the previous communication path.

@@ -304,3 +304,56 @@ rejected the configured1048576 context: available KV3.34GiB versus required
 the supervisor restores the previous group4/.96 configuration. Evidence is under
 `/home/roccen/ergo-residency-20261203/`. This candidate must not be presented as a
 speed improvement or used by reducing the requested context silently.
+
+## Eager PCIe IPC all-reduce (2026-12-03)
+
+FlashInfer0.7.4 on XZSS provides PcieIpcAllReduceWorkspace. The vLLM wrapper
+previously returned without initialization when CUDA Graph capture sizes were
+absent. For eager mode, it now prepares decode batches1..max_num_seqs, capped by
+the existing MAX_TOKENS environment variable. No new flag or default backend
+change is introduced. The tested launch enables
+VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1 and
+VLLM_ALLREDUCE_FLASHINFER_PCIE_IPC_MAX_TOKENS=4. Startup explicitly confirmed TP8,
+hidden8192, BF16 and max_tokens4. Larger reductions retain the existing fallback.
+
+Eight-rank standalone correctness checks passed random BF16 sums against NCCL
+(atol0.0625/rtol0.02) and exact representable integer sums. CUDA-event timings,
+100 iterations after10 warmups, maximum across ranks:
+
+| Tokens | torch.distributed NCCL us | PCIe IPC us |
+| --- | ---: | ---: |
+| 1 | 54.30 | 10.54 |
+| 2 | 55.07 | 18.01 |
+| 4 | 62.27 | 22.99 |
+
+The NCCL microbenchmark copies input to a distinct output buffer before the
+in-place collective. These numbers include that copy and the torch.distributed
+launch path; the serving comparison below determines actual deployment benefit.
+
+Full Ergo paired C1:3031 input/256 output, thinking disabled, three trials each,
+TP8/EP8/Marlin/eager, OMP4, FP8 KV, configured1048576 context, group4 offload,
+GPU utilization.96, no speculation. Median results:
+
+| Metric | NCCL baseline | PCIe IPC |
+| --- | ---: | ---: |
+| Decode tok/s | 18.7863 | 19.4296 |
+| End-to-end output tok/s | 16.4065 | 16.9390 |
+| TTFT ms | 2029.59 | 1984.61 |
+| TPOT ms | 53.230 | 51.468 |
+
+Decode improved3.42%; the candidate was retained. Arithmetic, native automatic
+tool calls and four concurrent arithmetic requests passed. No OOM was logged;
+service active and requests drained after testing. No actual1M request was sent.
+The existing wrapper regression suite ran as:
+
+```bash
+python -m pytest -q tests/distributed/test_flashinfer_pcie_ipc_all_reduce.py
+```
+
+Result:9 passed,49 warnings in5.99s. This suite uses existing mocked dispatch
+checks; the real eight-GPU correctness and full-checkpoint serving runs above
+provide hardware validation. Ruff and git diff --check also passed.
+Evidence (micro.py, supervisor, requests/streams, configs, logs, tuning cache)
+is preserved under /home/roccen/ergo-pcie-20261203 and downloaded to the matching
+workspace directory. The first microbenchmark failed because ninja was absent
+from PATH; rerunning with the existing venv/CUDA paths compiled and passed.
