@@ -35,3 +35,19 @@ def test_next_prefetch_index_preserves_slot_ownership(
             target % prefetch_step == index % prefetch_step
             for index, target in enumerate(targets)
         )
+
+
+@pytest.mark.parametrize(
+    "shape,stride", [((2, 3), (3, 1)), ((2, 3), (8, 2)), ((0, 3), (3, 1)), ((), ())]
+)
+def test_param_storage_accounting(shape, stride):
+    import torch
+
+    from vllm.model_executor.offloader.prefetch import ParamInfo, StaticBufferPool
+
+    info = ParamInfo("weight", shape, stride, torch.float32)
+    tensor = torch.empty_strided(shape, stride, dtype=torch.float32)
+    assert info.num_bytes == tensor.numel() * tensor.element_size()
+    assert info.storage_bytes == tensor.untyped_storage().nbytes()
+    pool = StaticBufferPool([info, info], 2, torch.device("cpu"))
+    assert pool.total_bytes == 2 * tensor.untyped_storage().nbytes()

@@ -56,6 +56,16 @@ class ParamInfo:
             numel *= dim
         return numel * get_dtype_size(self.dtype)
 
+    @property
+    def storage_bytes(self) -> int:
+        """Storage span allocated by empty_strided, including stride padding."""
+        if any(dim == 0 for dim in self.shape):
+            return 0
+        elements = 1 + sum(
+            (dim - 1) * stride for dim, stride in zip(self.shape, self.stride)
+        )
+        return elements * get_dtype_size(self.dtype)
+
 
 class StaticBufferPool:
     """Pre-allocated GPU buffer pool for offloaded parameters.
@@ -100,7 +110,7 @@ class StaticBufferPool:
                     device=device,
                 )
                 slot_tensors.append(buf)
-                self.total_bytes += info.num_bytes
+                self.total_bytes += info.storage_bytes
             self._buffers[key] = slot_tensors
 
         logger.debug(
@@ -175,6 +185,7 @@ class PrefetchOffloader(BaseOffloader):
         self.module_offloaders: list[_ModuleOffloader] = []
         self.buffer_pool: StaticBufferPool | None = None
         self.total_offloaded_bytes = 0
+        self.module_indices: list[int] = []
 
     def wrap_modules(
         self,
@@ -213,6 +224,7 @@ class PrefetchOffloader(BaseOffloader):
                     continue  # skip layers with no matching params
 
                 offload_modules.append(module)
+                self.module_indices.append(module_index)
                 self.module_offloaders.append(
                     _ModuleOffloader(
                         mode=self.mode,
@@ -380,15 +392,51 @@ class PrefetchOffloader(BaseOffloader):
 
         logger.info_once(
             f"[PrefetchOffloader] Initialized {len(self.module_offloaders)} modules. "
-            f"Total GPU memory saved: {self.total_offloaded_bytes / 1e9:.4f} GB, "
+            f"Offloaded parameter payload: {self.total_offloaded_bytes / 1e9:.4f} GB, "
             f"Static buffer pool: {self.buffer_pool.total_bytes / 1e9:.4f} GB "
             f"(group_size={self.group_size}, num_in_group={self.num_in_group}, "
             f"prefetch_step={self.prefetch_step}, mode={self.mode})"
         )
 
+        logger.info(
+            "[PrefetchOffloader] Memory report (per rank): %s", self.memory_report()
+        )
+
         # Start initial prefetches
         for i in range(min(self.prefetch_step, len(self.module_offloaders))):
             self.module_offloaders[i].start_onload_to_static()
+
+    def memory_report(self) -> dict[str, Any]:
+        """Post-repack payload and buffer accounting; excludes KV/activations.
+
+        Payload is also the logical H2D bytes of one complete layer sweep.
+        Storage estimates include stride padding, not allocator rounding.
+        """
+        layers = []
+        unique_infos = {}
+        for index, offloader in zip(self.module_indices, self.module_offloaders):
+            infos = offloader.get_param_infos()
+            unique_infos.update((info.key, info) for info in infos)
+            layers.append(
+                {
+                    "layer": index,
+                    "payload_bytes": sum(info.num_bytes for info in infos),
+                    "storage_bytes": sum(info.storage_bytes for info in infos),
+                }
+            )
+        storage = sum(layer["storage_bytes"] for layer in layers)
+        buffers = self.buffer_pool.total_bytes if self.buffer_pool else 0
+        return {
+            "layers": layers,
+            "h2d_payload_bytes_per_sweep": sum(
+                layer["payload_bytes"] for layer in layers
+            ),
+            "host_storage_span_bytes": storage,
+            "gpu_buffer_bytes": buffers,
+            "estimated_net_weight_storage_saved_bytes": storage - buffers,
+            "unique_parameter_layouts": len(unique_infos),
+            "prefetch_step": self.prefetch_step,
+        }
 
 
 class _ModuleOffloader:
@@ -674,6 +722,10 @@ class _CpuParamOffloader(_BaseParamOffloader):
         # Point param.data to CPU storage - this allows weight loading to work
         # and frees GPU memory when the original GPU tensor is garbage collected
         param.data = self._cpu_storage
+        # Until post_init the parameter owns the CPU storage. Holding a second
+        # reference here would retain every pre-repack tensor while the loader
+        # replaces parameters with their processed CPU tensors.
+        self._cpu_storage = None
 
     def _update_cpu_storage_from_param(self) -> None:
         """Update _cpu_storage from current param.data, ensuring pinned memory.
@@ -705,8 +757,15 @@ class _CpuParamOffloader(_BaseParamOffloader):
             else:
                 self._cpu_storage = param.data
         else:
-            # param.data is on GPU - copy to existing CPU storage
-            assert self._cpu_storage is not None
+            # A processor may leave the parameter on GPU. Snapshot its final
+            # layout instead of retaining the pre-processing CPU allocation.
+            self._cpu_storage = torch.empty_strided(
+                size=param.data.size(),
+                stride=param.data.stride(),
+                dtype=param.data.dtype,
+                device="cpu",
+                pin_memory=should_pin_memory(),
+            )
             self._cpu_storage.copy_(param.data)
 
     def assign_static_buffer(self, gpu_buffer: torch.Tensor) -> None:

@@ -213,7 +213,7 @@ class FlashInferPcieIpcAllReduce:
 
 
 def warmup_flashinfer_pcie_ipc_allreduce(worker: "Worker") -> None:
-    """Initialize the TP PCIe IPC backend immediately before graph capture."""
+    """Initialize the TP PCIe IPC backend for graph or eager decode."""
     from vllm.distributed.device_communicators.cuda_communicator import (
         CudaCommunicator,
     )
@@ -238,6 +238,13 @@ def warmup_flashinfer_pcie_ipc_allreduce(worker: "Worker") -> None:
         return
 
     capture_sizes = worker.vllm_config.compilation_config.cudagraph_capture_sizes
+    if not capture_sizes and worker.model_config.enforce_eager:
+        # Eager decode has no graph buckets, but still uses small TP reductions.
+        limit = worker.scheduler_config.max_num_seqs
+        configured_limit = envs.VLLM_ALLREDUCE_FLASHINFER_PCIE_IPC_MAX_TOKENS
+        if configured_limit > 0:
+            limit = min(limit, configured_limit)
+        capture_sizes = list(range(1, limit + 1))
     if not capture_sizes:
         return
 
