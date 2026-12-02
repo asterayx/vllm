@@ -96,3 +96,11 @@ Logs and three compressed GPU traces downloaded to
 Archive SHA256 verified locally and remotely:
 `8e77b1f5597247c9db2b6f23980c1aa6ec17b62655323160b71d988138b187ef`.
 Full released-checkpoint MXFP4 inference and TP8 performance remain next-stage work.
+
+Production restoration completed: the original transient unit was recreated from
+its preserved server-config.json (deployment script hash verified), with its
+original source, command and environment. Health and a real completion both
+returned HTTP 200; completion generated 4 tokens. Running/waiting both returned
+to zero; all eight GPU workers were present. Service MainPID is 2034764.
+The production repository remained clean. Recovery receipt:
+`/workspace/vllm-main-promotion/ergo-gpu-results/results/service-restored.json`.

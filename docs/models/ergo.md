@@ -78,7 +78,7 @@ step. Run from the configured development environment:
 The XZSS SM120 run passed 30 policy/loading/transfer checks and all 8 tiny
 LLM eager/compiled cases, including real MXFP4 Marlin repacking and DDR
 bit-preservation checks. Full-checkpoint MXFP4 inference remains required before
-deployment. See [validation results](../../research/ergo/validation.md).
+deployment. See [validation results](https://github.com/asterayx/vllm/blob/codex/aws-ergo-mxfp4/research/ergo/validation.md).
 Measure resident versus offloaded output agreement, peak loading VRAM, pinned
 DDR, prefetch stalls, C1 speed, and throughput/TTFT/TPOT at larger concurrency.
 Start at 8K context before increasing context or enabling speculative decoding.
