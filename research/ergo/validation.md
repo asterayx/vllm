@@ -284,3 +284,23 @@ folder's `results/`. The initial supervisor stopped after GPU tests because a
 second stop of a collected transient systemd unit returned exit5. The resumed
 supervisor reused the completed baseline and GPU tests, skipping stop for inactive
 units; it did not repeat or discard measurements.
+
+## NUMA DMA and increased residency probe (2026-12-03)
+
+Under the shared experiment lock with no model requests, sequential pinned-host
+H2D copies of one repacked expert row (35,684,352 bytes) measured 56.72–56.79 GB/s
+on all eight GPUs with local NUMA binding (0.628–0.629 ms). Cross-node controls
+measured 45.66 GB/s on GPU0 and 45.22 GB/s on GPU4. Each probe used five warmups,
+20 CUDA-event timed copies, and checked copied bytes for equality. No system
+settings were changed. These are isolated DMA results, not a page-level audit of
+the live checkpoint's host allocations. Scripts and results are preserved in
+`/workspace/vllm-main-promotion/ergo-numa-20261203/` and its remote counterpart.
+
+A configuration-only candidate changed offload group size4 to5 (16 offloaded
+layers to12), and GPU memory utilization .96 to .98. It reduced per-rank host
+expert storage from18,270,388,224 to13,702,791,168 bytes, but startup correctly
+rejected the configured1048576 context: available KV3.34GiB versus required
+4.03GiB (estimated maximum868608 tokens). No candidate throughput was measured;
+the supervisor restores the previous group4/.96 configuration. Evidence is under
+`/home/roccen/ergo-residency-20261203/`. This candidate must not be presented as a
+speed improvement or used by reducing the requested context silently.
