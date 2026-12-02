@@ -141,13 +141,18 @@ class ErgoModel(nn.Module, EagleModelMixin):
             if (
                 not vllm_config.model_config.enforce_eager
                 or parallel.enable_eplb
+                or parallel.enable_dbo
+                or parallel.ubatch_size > 1
+                or parallel.prefill_context_parallel_size != 1
+                or parallel.decode_context_parallel_size != 1
                 or parallel.use_sequence_parallel_moe
                 or parallel.data_parallel_size != 1
                 or parallel.all2all_backend != "allgather_reducescatter"
             ):
                 raise ValueError(
                     "ergo_expert_cache requires eager, fixed EP, DP1, no sequence "
-                    "parallel MoE, and allgather_reducescatter"
+                    "parallel MoE, no context parallelism or microbatch overlap, "
+                    "and allgather_reducescatter"
                 )
         self.config = config
         self.dtype = vllm_config.model_config.dtype

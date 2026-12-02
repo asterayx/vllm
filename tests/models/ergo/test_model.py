@@ -355,3 +355,73 @@ def test_prompt_logprobs_match_torch_reference(
         )
     # Near ties must not hide most of the prompts.
     assert num_checked > sum(len(p) - 1 for p in prompts) // 2
+
+
+@pytest.mark.parametrize("tensor_parallel_size", [1, 2])
+def test_mxfp4_expert_cache_matches_prefetch(
+    vllm_runner, tmp_path: Path, tensor_parallel_size: int
+):
+    """Real Marlin repacking, EP maps and repeated decode preserve token logprobs."""
+    config = {**CONFIG, "quantization_config": {"quant_method": "mxfp4"}}
+    state = _random_state(config)
+    rng = torch.Generator().manual_seed(42)
+    for layer in range(config["num_dense_blocks"], config["num_hidden_layers"]):
+        prefix = f"layers.{layer}.feed_forward."
+        for name, rows, cols in (
+            ("up_proj", config["moe_intermediate_size"], config["hidden_size"]),
+            ("down_proj", config["hidden_size"], config["moe_intermediate_size"]),
+        ):
+            shape = (config["num_experts"], rows, cols // 2)
+            state[prefix + name] = torch.randint(
+                0, 256, shape, dtype=torch.uint8, generator=rng
+            )
+            state[prefix + name + "_scale"] = torch.full(
+                (config["num_experts"], rows, cols // 32), 122, dtype=torch.uint8
+            )
+    # Packed MXFP4 checkpoints use whole expert tensors, not BF16 slabs.
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    save_file(
+        {name: tensor.contiguous() for name, tensor in state.items()},
+        str(tmp_path / "model.safetensors"),
+    )
+    prompts = [TokensPrompt(prompt_token_ids=list(range(10, 42)))]
+    measurements = []
+    for backend in ("prefetch", "ergo_expert_cache"):
+        with vllm_runner(
+            str(tmp_path),
+            dtype="bfloat16",
+            skip_tokenizer_init=True,
+            max_model_len=128,
+            max_num_seqs=4,
+            max_num_batched_tokens=128,
+            enforce_eager=True,
+            enable_prefix_caching=False,
+            tensor_parallel_size=tensor_parallel_size,
+            enable_expert_parallel=tensor_parallel_size > 1,
+            all2all_backend="allgather_reducescatter",
+            moe_backend="marlin",
+            gpu_memory_utilization=0.04,
+            offload_backend=backend,
+            offload_group_size=1,
+            offload_num_in_group=1,
+            offload_prefetch_step=1,
+            offload_params={"feed_forward.experts"},
+        ) as llm:
+            for _ in range(2):
+                out = llm.llm.generate(
+                    prompts,
+                    SamplingParams(
+                        max_tokens=8, temperature=0, logprobs=3, detokenize=False
+                    ),
+                )[0].outputs[0]
+                measurements.append((out.token_ids, out.logprobs))
+    for tokens, logprobs in measurements[1:]:
+        assert tokens == measurements[0][0]
+        for actual, expected in zip(logprobs, measurements[0][1]):
+            assert actual.keys() == expected.keys()
+            torch.testing.assert_close(
+                torch.tensor([actual[k].logprob for k in expected]),
+                torch.tensor([expected[k].logprob for k in expected]),
+                rtol=0,
+                atol=0,
+            )

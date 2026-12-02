@@ -141,7 +141,8 @@ Replace `--offload-backend prefetch` in the example with
 `--offload-backend ergo_expert_cache`. Keep `--enforce-eager`,
 `--offload-prefetch-step 1`, and `--all2all-backend allgather_reducescatter`.
 The same layer-group selection and expert-only selector apply. This backend
-requires DP1, fixed expert placement, and no sequence-parallel MoE or EPLB.
+requires DP1, fixed expert placement, and no sequence-parallel MoE, EPLB,
+context parallelism or microbatch overlap.
 
 Unlike whole-layer prefetch, the cache consumes the exact top-k IDs produced by
 the existing router, then copies only missing local experts from pinned DDR.
