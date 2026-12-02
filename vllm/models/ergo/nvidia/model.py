@@ -28,6 +28,8 @@ from vllm.model_executor.models.interfaces import (
     MixtureOfExperts,
     SupportsEagle3,
 )
+from vllm.model_executor.offloader.base import get_offloader
+from vllm.models.ergo.offload import validate_ergo_offload
 from vllm.sequence import IntermediateTensors
 
 from ..configs import ErgoConfig
@@ -86,13 +88,17 @@ class ErgoDecoderLayer(nn.Module):
 
     def forward(
         self,
+        attention_input: torch.Tensor,
         positions: torch.Tensor,
         residual: torch.Tensor,
-        attention_input: torch.Tensor,
         next_norm: ErgoRMSNorm,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Takes the normed attention input, returns the new residual and the
-        input of `next_norm`'s projection (the next block or the head)."""
+        input of `next_norm`'s projection (the next block or the head).
+
+        Keep the activation first: the prefetch offloader attaches its compile
+        dependency to the first argument, which must feed the expert compute.
+        """
         residual, ffn_input = residual_norm(
             self.attention(positions, attention_input),
             residual,
@@ -126,6 +132,7 @@ class ErgoModel(nn.Module, EagleModelMixin):
     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
         super().__init__()
         config: ErgoConfig = vllm_config.model_config.hf_config
+        validate_ergo_offload(vllm_config.offload_config)
         self.config = config
         self.dtype = vllm_config.model_config.dtype
         self.start_layer = 0
@@ -136,13 +143,17 @@ class ErgoModel(nn.Module, EagleModelMixin):
             params_dtype=torch.float32,
             prefix=f"{prefix}.embed_tokens",
         )
+        # Wrap the generator, not a materialized stack: move selected weights
+        # to DDR as each layer is built, before allocating the next layer.
         self.layers = nn.ModuleList(
-            ErgoDecoderLayer(
-                vllm_config,
-                layer_id,
-                prefix=f"{prefix}.layers.{layer_id}",
+            get_offloader().wrap_modules(
+                ErgoDecoderLayer(
+                    vllm_config,
+                    layer_id,
+                    prefix=f"{prefix}.layers.{layer_id}",
+                )
+                for layer_id in range(config.num_hidden_layers)
             )
-            for layer_id in range(config.num_hidden_layers)
         )
         self.norm = ErgoRMSNorm(config.hidden_size, config.rms_norm_eps)
 
@@ -171,7 +182,7 @@ class ErgoModel(nn.Module, EagleModelMixin):
                 else self.norm
             )
             residual, hidden_states = layer(
-                positions, residual, hidden_states, next_norm
+                hidden_states, positions, residual, next_norm
             )
         if aux_hidden_states:
             return hidden_states, aux_hidden_states

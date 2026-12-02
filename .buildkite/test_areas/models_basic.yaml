@@ -817,3 +817,17 @@ steps:
       - vllm/platforms/rocm.py
       commands:
       - pytest -v -s models/mistral
+
+- label: ":nvidia: (H200 MIG 35GB) Ergo DDR offload"
+  device: h200_35gb
+  timeout_in_minutes: 30
+  source_file_dependencies:
+    - vllm/models/ergo/
+    - vllm/model_executor/offloader/
+    - vllm/model_executor/layers/fused_moe/
+    - tests/models/ergo/
+  commands:
+    - >-
+      pytest -v -s
+      models/ergo/test_offload.py
+      models/ergo/test_model.py

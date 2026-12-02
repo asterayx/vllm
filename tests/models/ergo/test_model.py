@@ -272,8 +272,9 @@ def _reference_logprobs(
 # Compiled: the Ergo custom ops (fused q/k norm + RoPE, residual norm) inside
 # the torch.compile graph with CUDA graphs.
 @pytest.mark.parametrize("enforce_eager", [True, False])
+@pytest.mark.parametrize("offload_group_size", [0, 1, 2])
 def test_prompt_logprobs_match_torch_reference(
-    vllm_runner, tmp_path: Path, enforce_eager: bool
+    vllm_runner, tmp_path: Path, enforce_eager: bool, offload_group_size: int
 ):
     """Windowed RoPE, NoPE global, dense ReLU² and per-expert-normalized MoE
     layers, loaded from expert slabs, match a torch forward."""
@@ -294,11 +295,24 @@ def test_prompt_logprobs_match_torch_reference(
         enable_prefix_caching=False,
         # The BF16 experts that run the per-expert-norm hook.
         moe_backend="triton",
+        offload_group_size=offload_group_size,
+        offload_num_in_group=1,
+        offload_prefetch_step=1,
+        offload_params={"feed_forward.experts"},
     ) as llm:
         outputs = llm.llm.generate(
             [TokensPrompt(prompt_token_ids=p) for p in prompts],
             SamplingParams(max_tokens=1, prompt_logprobs=0, detokenize=False),
         )
+        # Re-enter the circular prefetch schedule with the same real weights.
+        # Prefix caching is disabled, so this repeats every layer's computation.
+        if offload_group_size:
+            repeated = llm.llm.generate(
+                [TokensPrompt(prompt_token_ids=p) for p in prompts],
+                SamplingParams(max_tokens=1, prompt_logprobs=0, detokenize=False),
+            )
+            for first, second in zip(outputs, repeated):
+                assert first.prompt_logprobs == second.prompt_logprobs
 
     num_checked = 0
     for prompt, output in zip(prompts, outputs):

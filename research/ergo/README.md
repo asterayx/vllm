@@ -1,3 +1,8 @@
+Implementation update: upstream PR #71117 has been applied unchanged in commit
+20dcd74ddd, followed by local selective DDR expert-prefetch integration.
+See [runtime configuration and validation status](../../docs/models/ergo.md).
+The original investigation below describes the main baseline before reuse.
+
 # Amazon Ergo MXFP4: support investigation
 
 Research date: 2026-12-02. Fork base: b6a628c4a9c3c25468b4df09d5bb29bea7033094.
