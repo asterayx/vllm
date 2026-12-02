@@ -93,8 +93,8 @@ class ErgoDecoderLayer(nn.Module):
         residual: torch.Tensor,
         next_norm: ErgoRMSNorm,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Takes the normed attention input, returns the new residual and the
-        input of `next_norm`'s projection (the next block or the head).
+        """Takes the normed attention input, returns the next normed activation
+        and the new residual.
 
         Keep the activation first: the prefetch offloader attaches its compile
         dependency to the first argument, which must feed the expert compute.
@@ -114,7 +114,7 @@ class ErgoDecoderLayer(nn.Module):
             shared_scale = self.feed_forward.shared_expert_output_norm.scale
         else:
             ffn_output = self.feed_forward(ffn_input)
-        return residual_norm(
+        residual, hidden_states = residual_norm(
             ffn_output,
             residual,
             self.post_ffn_norm.weight,
@@ -125,6 +125,9 @@ class ErgoDecoderLayer(nn.Module):
             shared=shared,
             shared_scale=shared_scale,
         )
+        # Prefetch hooks bind to output[0]. Return the activation first so
+        # start_prefetch -> next wait_prefetch shares a tensor dependency.
+        return hidden_states, residual
 
 
 @support_torch_compile(dynamic_arg_dims={"input_ids": 0, "positions": -1})
@@ -181,7 +184,7 @@ class ErgoModel(nn.Module, EagleModelMixin):
                 if layer_id + 1 < len(self.layers)
                 else self.norm
             )
-            residual, hidden_states = layer(
+            hidden_states, residual = layer(
                 hidden_states, positions, residual, next_norm
             )
         if aux_hidden_states:

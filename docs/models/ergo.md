@@ -75,11 +75,14 @@ step. Run from the configured development environment:
 .venv/bin/python -m pytest -v tests/models/ergo/test_offload.py tests/models/ergo/test_model.py
 ```
 
-GPU execution and real MXFP4/Marlin repacking remain required before deployment.
+The XZSS SM120 run passed 30 policy/loading/transfer checks and all 8 tiny
+LLM eager/compiled cases, including real MXFP4 Marlin repacking and DDR
+bit-preservation checks. Full-checkpoint MXFP4 inference remains required before
+deployment. See [validation results](../../research/ergo/validation.md).
 Measure resident versus offloaded output agreement, peak loading VRAM, pinned
 DDR, prefetch stalls, C1 speed, and throughput/TTFT/TPOT at larger concurrency.
 Start at 8K context before increasing context or enabling speculative decoding.
-The current production service is not changed by this branch.
+Validation uses an isolated checkout; the production source is unchanged.
 
 ## Prepare and profile without the full checkpoint
 

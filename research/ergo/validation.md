@@ -48,3 +48,51 @@ No GPU speedup or full-checkpoint fit is claimed from these checks.
 - Ruff, compileall, diff whitespace checks and profiling CLI `--help` passed.
 - All eight XZSS GPUs were occupied (roughly 69–71 GB each); no CUDA tests or
   performance benchmark was run. New CUDA regressions are included in CI selection.
+
+## XZSS SM120 GPU execution
+
+Authorized maintenance window, isolated source directory:
+`/home/roccen/ergo-gpu-validation-20261202/repo`.
+Reused the installed torch 2.14.0+cu132 environment and native extensions; no
+production source edits. Source base `4b4f61c24b` plus the activation-first return fix.
+
+Commands (with `PYTHONPATH` set to the isolated repo and `CUDA_VISIBLE_DEVICES=0`):
+
+- `python -m pytest -q tests/models/ergo/test_offload.py tests/model_executor/offloader/test_prefetch.py tests/models/ergo/test_loading.py`
+  **30 passed, 49 warnings in 28.64s**.
+- Before fix: `python -m pytest -q tests/models/ergo/test_model.py`
+  **3 failed, 5 passed, 1 warning in 309.36s (0:05:09)**.
+  All three compiled offload cases failed reference logprob checks; eager cases
+  and resident compiled baseline passed. The first error reached 1.7879 logprob
+  absolute difference (allowed 0.05).
+- After fix, same command and unchanged tests/tolerances:
+  **8 passed, 1 warning in 223.25s (0:03:43)**.
+
+Root cause: the generic prefetch hook attaches start_prefetch to output[0], but
+Ergo returned (residual, activation) while the next wait_prefetch depended on
+activation. The sibling outputs did not enforce the required start -> wait
+ordering under compilation. Returning (activation, residual) restores the tensor
+dependency across layers. Both layer input and output now follow this convention.
+
+Three successful profiling runs used `benchmarks/ergo/profile_ddr.py --tiny`,
+eager, batch 1, 32 input / 16 output tokens, 3 unprofiled repetitions plus one
+separate profiled repetition:
+
+| Group / step | Output tok/s including prefill | Expert GPU buffer | Net expert storage saved |
+| --- | ---: | ---: | ---: |
+| Resident (0 / 1) | 349.521 | — | — |
+| All MoE (1 / 1) | 318.247 | 1,056,768 B | 2,113,536 B |
+| All MoE (1 / 2) | 313.139 | 2,113,536 B | 1,056,768 B |
+
+Both offload traces contain exactly 50,724,864 expert H2D bytes across 16 forward
+sweeps (3,170,304 bytes/sweep), matching memory_report. Recorded expert copies
+occupy about 1.025 / 1.029 ms respectively. These tiny eager traces showed zero
+temporal overlap between expert copies and GPU kernels: they validate transfer
+accounting, not successful latency hiding at full-model scale. Step 2 did not
+improve throughput in this workload; keep step 1 as the initial setting.
+
+Logs and three compressed GPU traces downloaded to
+`/workspace/vllm-main-promotion/ergo-gpu-results/results/`.
+Archive SHA256 verified locally and remotely:
+`8e77b1f5597247c9db2b6f23980c1aa6ec17b62655323160b71d988138b187ef`.
+Full released-checkpoint MXFP4 inference and TP8 performance remain next-stage work.
