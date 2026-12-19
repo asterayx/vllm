@@ -12,7 +12,6 @@ import inspect
 import os
 
 import torch
-from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 import torch.nn.functional as F
 from torch import nn
 from transformers import PreTrainedConfig
@@ -59,6 +58,7 @@ from vllm.models.mistral.mistral_large5.nvidia.gdp_decode_prep import (
 from vllm.models.mistral.mistral_large5.nvidia.gdp_log_decay import (
     bounded_log_decay,
 )
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from vllm.models.mistral.mistral_large5.nvidia.sp_residual import call_row_parallel
 from vllm.platforms import current_platform
 from vllm.third_party.flash_linear_attention.ops import (
@@ -1536,7 +1536,9 @@ class MistralGDPAttention(GatedDeltaNetAttention):
         """Gated DeltaNet reads no positions. `qkv_gate_input` is wqkv_gate's input:
         hidden_states, or the same tensor pre-quantized."""
         del positions
-        qkv_gate, _ = self.wqkv_gate(qkv_gate_input)
+        qkv_gate = _low_m(self.wqkv_gate, qkv_gate_input)
+        if qkv_gate is None:
+            qkv_gate, _ = self.wqkv_gate(qkv_gate_input)
         mixed_qkv, gate = qkv_gate.split(
             [
                 (self.q_dim + self.k_dim + self.v_dim) // self.tp_size,

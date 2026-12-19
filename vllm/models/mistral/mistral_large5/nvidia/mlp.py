@@ -3,12 +3,12 @@
 """Non-gated clamped squared-ReLU feed-forward network for Mistral Large 5."""
 
 import torch
-from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from torch import nn
 
 from vllm.model_executor.layers.fusion.quant_activation import QuantizedActivation
 from vllm.model_executor.layers.linear import ColumnParallelLinear, RowParallelLinear
 from vllm.model_executor.layers.quantization import QuantizationConfig
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from vllm.models.mistral.mistral_large5.nvidia.sp_residual import call_row_parallel
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, tldevice, triton
@@ -108,5 +108,9 @@ class ClampedReLU2FeedForward(nn.Module):
         if x is None:
             x, _ = self.w1(hidden_states)
         x = torch.ops.vllm.mistral_large5_clamped_relu2(x, self.clamp_scale)
+        if not self.w2.reduce_results:
+            projected = _low_m(self.w2, x)
+            if projected is not None:
+                return projected
         x, _ = call_row_parallel(self.w2, x)
         return x

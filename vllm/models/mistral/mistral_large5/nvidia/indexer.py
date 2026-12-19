@@ -28,6 +28,7 @@ from vllm.models.kimi_k3.common.dsa_cache import (
     SelfAddressedMLASpec,
 )
 from vllm.models.mistral.common.layer_pattern import get_ml5_layer_specs
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 from vllm.utils.deep_gemm import is_deep_gemm_supported, mqa_logits_use_mx_scales
@@ -656,9 +657,13 @@ class MistralLarge5Indexer(nn.Module):
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         q_in = self.q_input_norm(hidden_states)
-        q, _ = self.wq_b(q_in)
+        q = _low_m(self.wq_b, q_in)
+        if q is None:
+            q, _ = self.wq_b(q_in)
         q = q.view(-1, self.n_heads, self.head_dim)
-        kw, _ = self.wk_weights_proj(hidden_states)
+        kw = _low_m(self.wk_weights_proj, hidden_states)
+        if kw is None:
+            kw, _ = self.wk_weights_proj(hidden_states)
         k, weights = kw.split([self.head_dim, self.n_heads], dim=-1)
 
         if self.use_fused_fp8:

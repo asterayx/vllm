@@ -43,6 +43,7 @@ from vllm.model_executor.layers.attention import Attention
 from vllm.model_executor.layers.fusion.quant_activation import QuantizedActivation
 from vllm.model_executor.layers.linear import QKVParallelLinear, RowParallelLinear
 from vllm.models.mistral.mistral_large5.nvidia.indexer import MistralLarge5Indexer
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from vllm.models.mistral.mistral_large5.nvidia.sp_residual import call_row_parallel
 from vllm.models.mistral.mistral_large5.nvidia.sparse_mqa_fp8_cache import (
     FP8_ROW_BYTES,
@@ -798,7 +799,9 @@ class MistralSparseMQAAttention(nn.Module):
         hidden_states: torch.Tensor | QuantizedActivation,
         normed_hidden_states: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        qkv, _ = self.qkv_proj(hidden_states)
+        qkv = _low_m(self.qkv_proj, hidden_states)
+        if qkv is None:
+            qkv, _ = self.qkv_proj(hidden_states)
         query, key, value = qkv.split([self.q_size, self.kv_size, self.v_size], dim=-1)
         if self.indexer is not None:
             indexer_input = (

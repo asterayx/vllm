@@ -8,7 +8,6 @@ from functools import partial
 from typing import Literal, assert_never
 
 import torch
-from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from torch import nn
 from transformers import PreTrainedConfig
 
@@ -40,6 +39,7 @@ from vllm.model_executor.layers.linear import ReplicatedLinear
 from vllm.model_executor.layers.quantization import QuantizationConfig
 from vllm.model_executor.layers.quantization.utils.quant_utils import kMxfp8Dynamic
 from vllm.models.mistral.mistral_large5.nvidia.mlp import ClampedReLU2FeedForward
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from vllm.models.mistral.mistral_large5.nvidia.sp_residual import local_router_logits
 from vllm.models.mistral.mistral_large5.nvidia.wide_residual import WideResidualReadout
 from vllm.platforms import current_platform
@@ -358,11 +358,12 @@ class MistralLatentMoE(nn.Module):
         if os.getenv("NEMO_TP_OVERLAP") == "1" and uses_wide_residual:
             parallel = vllm_config.parallel_config
             if (
-                not reduce_results or parallel.data_parallel_size != 1
+                not reduce_results
+                or parallel.data_parallel_size != 1
                 or (parallel.tensor_parallel_size, parallel.pipeline_parallel_size)
                 not in {(8, 1), (4, 2)}
             ):
-                raise ValueError("NEMO_TP_OVERLAP requires TP8 or TP4/PP2 and local MoE")
+                raise ValueError("TP overlap requires TP8 or TP4/PP2 and local MoE")
             self.comm = get_tp_group().device_communicator.pynccl_comm
             assert self.comm is not None and not self.comm.disabled
             self.comm_stream = torch.cuda.Stream()
@@ -445,6 +446,9 @@ class MistralLatentMoE(nn.Module):
         if not reduced:
             routed_output = tensor_model_parallel_all_reduce(routed_output)
         routed_output = self.routed_expert_norm(routed_output)
+        projected = _low_m(self.routed_expert_up_proj, routed_output)
+        if projected is not None:
+            return projected
         routed_output, _ = self.routed_expert_up_proj(routed_output)
         return routed_output
 
