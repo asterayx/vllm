@@ -1,0 +1,20 @@
+{
+  "env": {
+    "NCCL_P2P_LEVEL": "SYS",
+    "NEMO_TP_OVERLAP": "1",
+    "NEMO_DECODE_ROWS": "4",
+    "NEMO_DECODE_GEMV": "/home/roccen/nemochonk-deploy/tune/comm-opt-1/p48/libtiny2.so",
+    "NEMO_EXTENDED_GEMV": "1"
+  },
+  "args": {
+    "--tensor-parallel-size": "4",
+    "--pipeline-parallel-size": "2",
+    "--gpu-memory-utilization": ".68",
+    "--speculative-config": "{\"method\": \"mtp\", \"num_speculative_tokens\": 3}",
+    "--max-num-batched-tokens": "2112",
+    "--scheduler-cls": "long_mix.AdaptiveLongMixScheduler",
+    "--max-num-seqs": "16",
+    "--compilation-config": "{\"mode\": 0, \"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"cudagraph_capture_sizes\": [1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64]}"
+  },
+  "diag": false
+}

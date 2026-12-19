@@ -15,11 +15,11 @@
   "--max-model-len",
   "1048576",
   "--max-num-seqs",
-  "8",
+  "16",
   "--gpu-memory-utilization",
-  ".66",
+  ".68",
   "--max-num-batched-tokens",
-  "2080",
+  "2112",
   "--moe-backend",
   "humming",
   "--reasoning-parser",
@@ -35,7 +35,7 @@
   "--port",
   "18000",
   "--compilation-config",
-  "{\"mode\": 0, \"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"cudagraph_capture_sizes\": [1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 28, 32]}",
+  "{\"mode\": 0, \"cudagraph_mode\": \"FULL_DECODE_ONLY\", \"cudagraph_capture_sizes\": [1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64]}",
   "--speculative-config",
   "{\"method\": \"mtp\", \"num_speculative_tokens\": 3}",
   "--worker-extension-cls",
@@ -43,5 +43,5 @@
   "--pipeline-parallel-size",
   "2",
   "--scheduler-cls",
-  "long_mix.FrequentLongMixScheduler"
+  "long_mix.AdaptiveLongMixScheduler"
 ]

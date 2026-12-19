@@ -99,7 +99,8 @@ class ProjectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for key, name in (
-                ("long", "p17m"),
+                ("long", "z21kv"),
+                ("p17", "p17m"),
                 ("p14", "r914extended"),
                 ("rapid", "rapid"),
             ):
@@ -117,8 +118,10 @@ class ProjectionTests(unittest.TestCase):
                     json.loads((root / (first[2] + ".json")).read_text()),
                     json.loads(profile),
                 )
-                self.assertEqual(run.call_count, 2 if key in ("long", "p14") else 1)
-                if key in ("long", "p14"):
+                self.assertEqual(
+                    run.call_count, 2 if key in ("long", "p17", "p14") else 1
+                )
+                if key in ("long", "p17", "p14"):
                     self.assertEqual(run.call_args.args[0][1], "p914/warmup.py")
 
 

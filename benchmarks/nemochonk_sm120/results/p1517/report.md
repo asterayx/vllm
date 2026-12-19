@@ -88,7 +88,7 @@ P17 首轮为 1.96 秒、350.40 token/s，另三批约 1.96、2.29、1.95 秒及
 ## 部署与回退
 
 按[部署说明](../../README.md)复制所需文件，确保 `run.py` 将部署的 `tune/` 加入
-PYTHONPATH，并将 `long_mix.py` 放在该目录。`switch.py long` 选择 `p17m.json`，
+PYTHONPATH，并将 `long_mix.py` 放在该目录。`switch.py p17` 选择 `p17m.json`，
 `switch.py p14` 恢复 P14。两者均检查空闲、重启并尝试预热。
 该插件依赖当前 vLLM 的异步调度接口和内部状态，升级时应重跑回放及并发验收。
 

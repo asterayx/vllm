@@ -14,11 +14,11 @@ METRICS = REPORT["metrics"]
 
 
 class MixedLoadTests(unittest.TestCase):
-    def test_production(self):
+    def test_p17_archive(self):
         active = REPORT["selected"]
         cfg = json.loads((TUNE / f"{active}.json").read_text())
         self.assertEqual(cfg, REPORT["profiles"][active])
-        args = json.loads((ROOT / "launch.json").read_text())
+        args = json.loads((ROOT / "results/p1517/launch.json").read_text())
         for option, value in cfg["args"].items():
             self.assertEqual(args[args.index(option) + 1], value)
         previous = json.loads((TUNE / "r914extended.json").read_text())

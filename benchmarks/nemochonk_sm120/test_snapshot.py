@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+
 """Offline checks for the xzss configuration and archived measurements."""
 
 import json
@@ -16,15 +19,24 @@ class SnapshotTests(unittest.TestCase):
         profile = read("tune/comm-opt-1/rapid.json")
         args = read("launch.json")
         env = read("tune/runtime-env.json")
+        archived = read("results/p1517/launch.json")
         for name, value in profile["args"].items():
-            self.assertEqual(args[args.index(name) + 1], value)
+            self.assertEqual(archived[archived.index(name) + 1], value)
+            # P21 reserves additional KV space for 16 long sessions.
+            if name == "--gpu-memory-utilization":
+                self.assertEqual(value, ".66")
+                self.assertEqual(args[args.index(name) + 1], ".68")
+            else:
+                self.assertEqual(args[args.index(name) + 1], value)
         for name, value in profile["env"].items():
             self.assertEqual(env[name], value)
         self.assertEqual(profile, read("results/p48/summary.json")["profile"])
         self.assertEqual(profile["args"]["--tensor-parallel-size"], "4")
         self.assertEqual(profile["args"]["--pipeline-parallel-size"], "2")
         spec = json.loads(profile["args"]["--speculative-config"])
-        self.assertEqual(spec["num_speculative_tokens"] + 1, int(env["NEMO_DECODE_ROWS"]))
+        self.assertEqual(
+            spec["num_speculative_tokens"] + 1, int(env["NEMO_DECODE_ROWS"])
+        )
         graph = json.loads(args[args.index("--compilation-config") + 1])
         self.assertIn(int(env["NEMO_DECODE_ROWS"]), graph["cudagraph_capture_sizes"])
 

@@ -1,5 +1,5 @@
 {
-  "TUNE_DIAG_DIR": "/home/roccen/nemochonk-deploy/tune/comm-opt-1/p17m/diag",
+  "TUNE_DIAG_DIR": "/home/roccen/nemochonk-deploy/tune/comm-opt-1/z21kv/diag",
   "PYTORCH_ALLOC_CONF": "expandable_segments:True",
   "VLLM_HUMMING_INPUT_QUANT_CONFIG": "{\"dtype\":\"float8e4m3\"}",
   "VLLM_STRICT_QUANT_SCHEME": "1",

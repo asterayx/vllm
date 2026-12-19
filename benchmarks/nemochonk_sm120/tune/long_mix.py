@@ -13,29 +13,44 @@ class LongMixScheduler(AsyncScheduler):
     mixed = 0
     remaining = 0
 
-    def schedule(self, throttle_prefills=False):
+    def _cadence(self, length, decodes):
+        if length >= 65536 and decodes:
+            return self.period, 4
+        return None
+
+    def _window(self):
         if (
-            throttle_prefills
-            or self.decode_stagger != 2
+            self.decode_stagger != 2
             or self.parallel_config.data_parallel_size != 1
             or self.prefill_hold is not None
             or self.prefill_kv_stopped
             or not self._inflight_prefills
-            or not any(
-                r.is_prefill_chunk and r.num_prompt_tokens >= 65536
-                for r in self._inflight_prefills
-            )
-            or not any(
-                not r.is_prefill_chunk and not self._needs_no_more_steps(r)
-                for r in self.running
-            )
         ):
+            return None
+        length = max(
+            (
+                r.num_prompt_tokens
+                for r in self._inflight_prefills
+                if r.is_prefill_chunk
+            ),
+            default=0,
+        )
+        decodes = sum(
+            not r.is_prefill_chunk and not self._needs_no_more_steps(r)
+            for r in self.running
+        )
+        return self._cadence(length, decodes)
+
+    def schedule(self, throttle_prefills=False):
+        window = None if throttle_prefills else self._window()
+        if window is None:
             self.mixed = self.remaining = 0
             return super().schedule(throttle_prefills)
-        if self.mixed >= self.period:
+        period, slots = window
+        if self.mixed >= period:
             self.mixed = 0
-            self.remaining = 4
-            logger.info_once("LongMix decode window active, period=%d", self.period)
+            self.remaining = slots
+            logger.info_once("LongMix decode window active, period=%d", period)
         if not self.remaining:
             self.mixed += 1
             return super().schedule()
@@ -51,3 +66,15 @@ class LongMixScheduler(AsyncScheduler):
 
 class FrequentLongMixScheduler(LongMixScheduler):
     period = 8
+
+
+class AdaptiveLongMixScheduler(FrequentLongMixScheduler):
+    """Coalesce decode windows under heavy PP2 load, keeping paired steps."""
+
+    def _cadence(self, length, decodes):
+        if decodes and sum(self.get_request_counts()) > 8:
+            if length >= 65536:
+                return (12, 8) if decodes >= 2 else (12, 4)
+            if length >= 24576 and decodes >= 4:
+                return 16, 4
+        return super()._cadence(length, decodes)
