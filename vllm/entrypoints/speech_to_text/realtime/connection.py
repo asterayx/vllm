@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import asyncio
+import os
 import time
 import contextlib
 import json
@@ -239,7 +240,11 @@ class RealtimeConnection:
         if self._preview:
             from .qwen_preview import Preview
             self.first_pcm = None
-            self.view = Preview(self)
+            if os.path.exists(os.environ.get("XZ_ASR_DRAFT_SOCKET", "")):
+                from .qwen_continuous import ContinuousPreview
+                self.view = ContinuousPreview(self)
+            else:
+                self.view = Preview(self)
             audio_stream = self.view.tap(audio_stream)
         if self._rolling:
             from .qwen_rolling import rolling
@@ -370,6 +375,10 @@ class RealtimeConnection:
             # The socket may already be closed; nothing more we can do.
             with contextlib.suppress(Exception):
                 await self.send_error(sanitize_message(str(e)), "processing_error")
+
+        finally:
+            if self._preview and hasattr(self.view, "invalidate"):
+                self.view.invalidate()
 
     async def send(
         self, event: SessionCreated | TranscriptionDelta | TranscriptionDone

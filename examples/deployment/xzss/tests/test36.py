@@ -36,6 +36,7 @@ async def call(p, data, mode, pace=0, frame=6400, delay=0):
         end = first = None
         raw = stable = ""
         rev = 0
+        timeline = []
 
         async def feed():
             nonlocal end
@@ -62,6 +63,7 @@ async def call(p, data, mode, pace=0, frame=6400, delay=0):
                     assert raw == row["text"] and (mode != "preview" or stable == raw)
                     await sender
                     return {
+                        "timeline": timeline,
                         "first": round((first - t) * 1000, 2) if first else None,
                         "tail": round((now() - end) * 1000, 2),
                         "elapsed": round(now() - t, 4),
@@ -75,6 +77,7 @@ async def call(p, data, mode, pace=0, frame=6400, delay=0):
                     assert (
                         event == "transcription.partial" and row["revision"] == rev + 1
                     ), event
+                    old = raw
                     rev += 1
                     raw = row["text"]
                     assert raw.startswith(stable)
@@ -82,6 +85,9 @@ async def call(p, data, mode, pace=0, frame=6400, delay=0):
                         n = row["stable_chars"]
                         assert len(stable) <= n <= len(raw)
                         stable = raw[:n]
+                        timeline.append(
+                            [round(1000 * (now() - t), 2), n == len(raw), raw != old]
+                        )
                 if (
                     not first
                     and (mode != "delta" or "<asr_text>" in raw)

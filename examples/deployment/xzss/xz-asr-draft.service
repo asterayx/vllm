@@ -1,0 +1,17 @@
+[Unit]
+Description=Local SenseVoiceSmall CPU drafts for Qwen3-ASR
+[Service]
+WorkingDirectory=%h/aux-opt-p3743
+Environment=PYTHONPATH=%h/aux-opt-p3743/lib OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=-1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=%h/aux-opt-p2229/.venv/bin/python draft_cpu.py sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 %t/xz-asr-draft/preview.sock
+RuntimeDirectory=xz-asr-draft
+RuntimeDirectoryMode=0700
+CPUAffinity=36-43
+Nice=10
+MemoryMax=3G
+LimitCORE=0
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+RestartSec=3
+[Install]
+WantedBy=default.target

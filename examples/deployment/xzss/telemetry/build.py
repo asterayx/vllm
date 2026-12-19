@@ -321,9 +321,13 @@ series(
             "预览定稿",
             "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_tail_seconds_bucket[5m]))) * 1000",
         ),
+        (
+            "文字变化间隔",
+            "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_gap_seconds_bucket[5m]))) * 1000",
+        ),
     ],
     "ms",
-    "首 token 和分段为引擎耗时。预览首字从收到首帧起计，定稿从收到 final 起计。无预览流量时不画预览线。",
+    "首 token 和分段为引擎耗时。预览首字从收到首帧起计，定稿从收到 final 起计。文字变化间隔含停顿和定稿，去除重复文本。无预览流量时不画预览线。",
 )
 for x, w, title, metric, unit, mx, warn, crit in [
     (0, 5, "GPU 负载", "GPU_UTIL", "percent", 100, 101, 102),
