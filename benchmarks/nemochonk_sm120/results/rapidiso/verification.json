@@ -1,0 +1,55 @@
+{
+  "time": 1797643130.486866,
+  "service": "ActiveState=active\nUnitFileState=enabled\nRestart=on-failure\nMainPID=1646291\nNRestarts=0\n",
+  "sample_count": 159,
+  "min_free_mib": 17962,
+  "max_kv_pct": 21.96699375557538,
+  "max_running": 8.0,
+  "preemptions": 0.0,
+  "pids": [
+    "1646291"
+  ],
+  "errors": 0,
+  "capacity": [
+    "2,274,111"
+  ],
+  "retrieval": [
+    {
+      "size": 8192,
+      "correct": 3,
+      "s": 0.966821538284421
+    },
+    {
+      "size": 32768,
+      "correct": 3,
+      "s": 2.8170105358585715
+    },
+    {
+      "size": 131072,
+      "correct": 3,
+      "s": 11.63379307789728
+    },
+    {
+      "size": 262144,
+      "correct": 3,
+      "s": 27.39401774900034
+    }
+  ],
+  "shared": {
+    "median_ttft_s": 1.9051742600277066,
+    "max_ttft_s": 1.9504962251521647,
+    "batch_output_tps": 363.59578628679725,
+    "wall_s": 5.632628532126546,
+    "before": {
+      "prefix_cache_queries_total": 1057085.0,
+      "prefix_cache_hits_total": 0.0,
+      "num_preemptions_total": 0.0
+    },
+    "after": {
+      "prefix_cache_queries_total": 2236084.0,
+      "prefix_cache_hits_total": 1044480.0,
+      "num_preemptions_total": 0.0
+    }
+  },
+  "short": 125.29131050882835
+}
