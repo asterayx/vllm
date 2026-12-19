@@ -113,7 +113,7 @@ async def instance(tag, k, profile=False, port=None, **kw):
     port = port or ports[k] + 10400
     assert not used(port)
     args, env, cwd = setup(k, port, **kw)
-    if tag != "p30":
+    if tag not in ("p30", "reference36"):
         env["PYTHONPATH"] = os.environ.get("XZ_ENGINE", str(X / "engine"))
         env["P36_TEST"] = tag
     gpu = list(map(int, env["CUDA_VISIBLE_DEVICES"].split(",")))

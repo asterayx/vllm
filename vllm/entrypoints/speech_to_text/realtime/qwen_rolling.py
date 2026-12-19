@@ -78,6 +78,7 @@ async def rolling(conn, stream, ms):
         fixed = raw = text = ""
         scope = str(uuid4())
         from .qwen_windows import partition
+        fallback = False
         index = rev = prompt_count = generated = 0
         async for wave, boundary in windows(stream, ms * 16):
             # Qwen streaming prefix policy: two unfixed chunks, five tokens
@@ -95,7 +96,8 @@ async def rolling(conn, stream, ms):
                       "multi_modal_data": {"audio": wave}}
             parsed = parse_model_prompt(svc.model_config, prompt)
             (inp,) = await svc.renderer.render_cmpl_async([parsed])
-            partition(inp, scope)
+            if not fallback:
+                partition(inp, scope)
             inp["cache_salt"] = scope
             conn.request_id = f"rt-{conn.connection_id}-{uuid4()}"
             params = SamplingParams(temperature=0.0, max_tokens=384,
@@ -111,6 +113,29 @@ async def rolling(conn, stream, ms):
             part = result.outputs[0]
             prompt_count += len(result.prompt_token_ids or [])
             generated += len(part.token_ids)
+            if part.finish_reason == "length" or len(part.token_ids) >= 384:
+                # Discard the bad prefix, disable the fast path until the next
+                # piece, and rerun the current waveform from a clean prompt.
+                fallback = True
+                fresh = {"prompt_token_ids": base, "multi_modal_data": {"audio": wave}}
+                (retry,) = await svc.renderer.render_cmpl_async(
+                    [parse_model_prompt(svc.model_config, fresh)]
+                )
+                retry["cache_salt"] = str(uuid4())
+                conn.request_id = f"rt-{conn.connection_id}-{uuid4()}"
+                final = None
+                async for out in svc.engine_client.generate(
+                    prompt=retry, sampling_params=params.clone(), request_id=conn.request_id
+                ):
+                    final = out
+                conn.request_id = None
+                if not final or not final.outputs or final.outputs[0].finish_reason == "length":
+                    raise RuntimeError("ASR retry exceeded token budget")
+                part = final.outputs[0]
+                prompt_count += len(final.prompt_token_ids or [])
+                generated += len(part.token_ids)
+                prefix = ""
+                logger.warning("Recomputed ASR window after output limit")
             raw = prefix + part.text
             visible = re.sub(r"language\s+[^<]*?<asr_text>", "", raw).strip()
             text = fixed + visible
@@ -119,6 +144,7 @@ async def rolling(conn, stream, ms):
             await conn.websocket.send_json({"type": "transcription.partial",
                                             "revision": rev, "text": text})
             if boundary:
+                fallback = False
                 fixed, raw, index = text, "", 0
                 scope = str(uuid4())
         await conn.websocket.send_json({"type": "transcription.done", "text": text,

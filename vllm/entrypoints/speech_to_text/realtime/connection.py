@@ -237,10 +237,10 @@ class RealtimeConnection:
         if self._enhanced:
             self.audio_queue = asyncio.Queue(maxsize=512)
         if self._preview:
-            from .qwen_preview import preview
+            from .qwen_preview import Preview
             self.first_pcm = None
-            self.generation_task = asyncio.create_task(preview(self, self.audio_queue))
-            return
+            self.view = Preview(self)
+            audio_stream = self.view.tap(audio_stream)
         if self._rolling:
             from .qwen_rolling import rolling
             self.generation_task = asyncio.create_task(
@@ -312,6 +312,8 @@ class RealtimeConnection:
                             prompt_token_ids_len += len(result.prompt_token_ids)
                             counted = True
                         yield result
+                    if self._preview:
+                        await self.view.commit(full_text)
                     self.request_id = None
 
             if independent:
@@ -336,7 +338,10 @@ class RealtimeConnection:
                     # append output to input
                     if not independent:
                         input_stream.put_nowait(list(output.outputs[0].token_ids))
-                    await self.send(TranscriptionDelta(delta=delta))
+                    if self._preview:
+                        await self.view.head(full_text)
+                    else:
+                        await self.send(TranscriptionDelta(delta=delta))
 
                     completion_tokens_len += len(output.outputs[0].token_ids)
 
@@ -351,7 +356,10 @@ class RealtimeConnection:
             )
 
             # Send final completion event
-            await self.send(TranscriptionDone(text=full_text, usage=usage))
+            if self._preview:
+                await self.view.finish(usage)
+            else:
+                await self.send(TranscriptionDone(text=full_text, usage=usage))
 
             # Clear queue for next utterance
             while not self.audio_queue.empty():

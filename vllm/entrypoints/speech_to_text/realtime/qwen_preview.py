@@ -80,157 +80,84 @@ async def _can_preview():
         return _permit
 
 
-async def preview(conn, queue):
-    svc = conn.serving
-    fixed = ""
-    prompt_tokens = completion_tokens = revision = 0
-    visible = False
-    buf = np.empty(80000, dtype=np.float32)
-    used = last = 0
-    draft = ""
-    next_at = 9600
-    gap = None
+class Preview:
+    """Tap the native delta path. A draft can never feed or replace final decoding."""
 
-    async def infer(commit):
-        nonlocal prompt_tokens, completion_tokens, revision, visible
+    def __init__(self, conn):
+        self.conn = conn
+        self.fixed = ""
+        self.visible = False
+        self.revision = self.prompts = self.completions = 0
 
+    @staticmethod
+    def clean(text):
+        return re.sub(r"language\s+[^<]*?<asr_text>", "", text)
+
+    async def emit(self, text):
+        if text.strip() and not self.visible:
+            self.visible = True
+            FIRST.observe(time.monotonic() - self.conn.first_pcm)
+        self.revision += 1
+        await self.conn.websocket.send_json(dict(type="transcription.partial",
+            revision=self.revision, text=text, stable_chars=len(self.fixed)))
+
+    async def head(self, raw):
+        if not self.visible and "<asr_text>" in raw and self.clean(raw).strip():
+            await self.emit(self.clean(raw))
+
+    async def commit(self, raw):
+        self.fixed = self.clean(raw)
+        await self.emit(self.fixed)
+
+    async def finish(self, usage):
+        await self.conn.websocket.send_json(dict(type="transcription.done", text=self.fixed,
+            usage=dict(prompt_tokens=usage.prompt_tokens+self.prompts,
+                completion_tokens=usage.completion_tokens+self.completions,
+                total_tokens=usage.total_tokens+self.completions+self.prompts)))
+        TAIL.observe(max(0., time.monotonic()-self.conn.final_pcm))
+
+    async def draft(self, wave):
+        svc = self.conn.serving
         async def sample():
-            yield buf[:used].copy()
+            yield wave
+        async for segment in svc.transcribe_realtime(sample(), asyncio.Queue(), chunk_duration_ms=5000):
+            params=SamplingParams(temperature=0.,max_tokens=96,output_kind=RequestOutputKind.FINAL_ONLY)
+            self.conn.request_id=f"rt-{self.conn.connection_id}-{uuid4()}"
+            try:
+                async for result in svc.engine_client.generate(prompt=segment.prompt,
+                        sampling_params=params, request_id=self.conn.request_id):
+                    self.prompts+=len(result.prompt_token_ids or [])
+                    if result.outputs:
+                        part=result.outputs[0]
+                        self.completions+=len(part.token_ids)
+                        if part.finish_reason!="length" and not self.conn._final_sent:
+                            await self.emit(self.fixed+self.clean(part.text))
+            finally:
+                self.conn.request_id=None
 
-        async for seg in svc.transcribe_realtime(
-            sample(), asyncio.Queue(), chunk_duration_ms=5000
-        ):
-            params = SamplingParams(
-                temperature=0.0,
-                max_tokens=svc.model_cls.realtime_max_tokens,
-                output_kind=RequestOutputKind.CUMULATIVE
-                if commit and not visible
-                else RequestOutputKind.FINAL_ONLY,
-            )
-            conn.request_id = f"rt-{conn.connection_id}-{uuid4()}"
-            result = None
-            async for r in svc.engine_client.generate(
-                prompt=seg.prompt, sampling_params=params, request_id=conn.request_id
-            ):
-                result = r
-                if (
-                    commit
-                    and not visible
-                    and r.outputs
-                    and "<asr_text>" in r.outputs[0].text
-                ):
-                    head = re.sub(r"language\s+[^<]*?<asr_text>", "", r.outputs[0].text)
-                    if head.strip():
-                        visible = True
-                        FIRST.observe(time.monotonic() - conn.first_pcm)
-                        revision += 1
-                        await conn.websocket.send_json(
-                            dict(
-                                type="transcription.partial",
-                                revision=revision,
-                                text=fixed + head,
-                                stable_chars=len(fixed),
-                            )
-                        )
-            conn.request_id = None
-            if result is None or not result.outputs:
-                raise RuntimeError("No ASR output")
-            prompt_tokens += len(result.prompt_token_ids or [])
-            part = result.outputs[0]
-            completion_tokens += len(part.token_ids)
-            return re.sub(r"language\s+[^<]*?<asr_text>", "", part.text)
-        return ""
-
-    async def update(commit):
-        nonlocal fixed, used, last, draft, next_at, revision, visible
-        if not commit:
+    async def tap(self, stream):
+        buf=np.empty(80000,dtype=np.float32)
+        used=0
+        next_at=9600
+        async for chunk in stream:
+            yield chunk
+            while len(chunk):
+                n=min(len(chunk),len(buf)-used)
+                buf[used:used+n]=chunk[:n]
+                chunk=chunk[n:]
+                used+=n
+                if used==len(buf):
+                    used=0
+                    next_at=16000
+            if used < next_at or used>54400 or self.conn._final_sent or not self.conn.audio_queue.empty():
+                continue
+            if time.monotonic()-self.conn.first_pcm<.32:
+                continue
+            next_at=used+25600
             if not await _can_preview():
                 SKIP.inc()
-                return
-            if conn._final_sent or not queue.empty():
-                return
-        if used != last:
-            draft = await infer(commit)
-            last = used
-        text = fixed + draft
-        if commit:
-            fixed = text
-            used = last = 0
-            draft = ""
-            next_at = 19200
-        if not visible and text.strip():
-            visible = True
-            FIRST.observe(time.monotonic() - conn.first_pcm)
-        revision += 1
-        await conn.websocket.send_json(
-            dict(
-                type="transcription.partial",
-                revision=revision,
-                text=text,
-                stable_chars=len(fixed),
-            )
-        )
-
-    try:
-        while True:
-            try:
-                chunk = (
-                    await queue.get()
-                    if gap is None
-                    else await asyncio.wait_for(queue.get(), gap)
-                )
-            except asyncio.TimeoutError:
-                gap = None
-                if used != last and not conn._final_sent and queue.empty():
-                    await update(False)
-                continue
-            gap = None
-            if chunk is None:
-                if used:
-                    await update(True)
-                break
-            while len(chunk):
-                n = min(len(chunk), len(buf) - used)
-                buf[used : used + n] = chunk[:n]
-                used += n
-                chunk = chunk[n:]
-                if used == len(buf):
-                    await update(True)
-            # Drop obsolete intermediate revisions if audio is already buffered.
-            # A quiet tail may be predecoded. Never commit a VAD cut; only an
-            # unchanged sample count can reuse that draft at final flush.
-            if (
-                used
-                and queue.empty()
-                and not conn._final_sent
-                and time.monotonic() - conn.first_pcm >= 0.32
-            ):
-                if used >= next_at:
-                    await update(False)
-                    next_at = used + 25600
-                elif used >= 3200 and used - last >= 3200:
-                    quiet = float(np.mean(buf[used - 2400 : used] ** 2)) < 1e-5
-                    if (
-                        quiet
-                        and used - last >= 8000
-                        and float(np.max(np.abs(buf[:used]))) > 0.02
-                    ):
-                        gap = 0.035
-                    else:
-                        gap = 0.32
-        await conn.websocket.send_json(
-            dict(
-                type="transcription.done",
-                text=fixed,
-                usage=dict(
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    total_tokens=prompt_tokens + completion_tokens,
-                ),
-            )
-        )
-        TAIL.observe(max(0.0, time.monotonic() - conn.final_pcm))
-    except Exception:
-        logger.exception("Preview transcription failed")
-        if conn._is_connected:
-            await conn.send_error("Preview transcription failed", "processing_error")
+            elif not self.conn._final_sent and self.conn.audio_queue.empty():
+                try:
+                    await self.draft(buf[:used].copy())
+                except Exception:
+                    logger.warning("Skipped provisional ASR result",exc_info=True)
