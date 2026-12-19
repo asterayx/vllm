@@ -2,16 +2,17 @@
 
 本目录保存 xzss 的运行配置、构建脚本和测试。模型实现位于本仓库
 `vllm/models/mistral/mistral_large5/nvidia/`。最终方案使用 TP4×PP2、MTP3、
-FULL_DECODE_ONLY 和单请求投影内核。FP8 草稿输出头仅保留历史对比数据。
+FULL_DECODE_ONLY、单请求投影内核和混合负载下的解码窗口。FP8 草稿输出头仅保留历史对比数据。
 
 ## 离线核对
 
-在本目录执行 `python3 -m unittest -v test_snapshot test_p914`，用 Python 标准库检查配置一致性、
+在本目录执行 `python3 -m unittest -v test_snapshot test_p914 test_p1517`，用 Python 标准库检查配置一致性、
 八卡采样、并发记录及长文本检索结果。此命令不会访问服务，也不测量当前性能。
 
 - [P0–P3 报告](results/report.md) 包含通信和并行布局对比。
 - [P4–P8 报告](results/p48/report.md) 包含 Nsight 分析和单会话优化。
 - [P9–P14 验证](results/p914/report.md) 包含版本差异、六项取舍、端到端对照和复测方法。
+- [P15–P17 验证](results/p1517/report.md) 记录解码窗口、分块对齐及冷缓存实机复测。
 - [P8 复测](results/rapidiso/report.json) 和 [稳定性检查](results/rapidiso/verification.json)
   保留汇总指标。其他目录以当时的实验标签命名。
 - 未收录权重、二进制、原始生成内容、日志或 Nsight 原始跟踪文件。
@@ -37,7 +38,8 @@ FULL_DECODE_ONLY 和单请求投影内核。FP8 草稿输出头仅保留历史�
 
 **在隔离测试环境或维护窗口运行下面的操作。** `switch.py`、`apply.py` 和
 `p48/capture.py` 会改写部署配置并重启服务。请勿从仓库的归档目录直接运行。
-`switch.py` 的 `long` 对应 `r914extended.json` 并尝试空闲预热。
+`switch.py` 的 `long` 使用 `p17m.json`，需要部署 `tune/long_mix.py`。
+`p14` 回退至 `r914extended.json`。这两种配置都会尝试空闲预热。
 `rapid` 回退至 P8 的 `rapid.json`，`p3` 对应早期的 `long.json`，
 `fast` 对应 TP8，`original` 恢复原启动参数和环境。
 

@@ -98,7 +98,11 @@ class ProjectionTests(unittest.TestCase):
         switch = runpy.run_path(str(TUNE / "switch.py"))["switch"]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for key, name in (("long", "r914extended"), ("rapid", "rapid")):
+            for key, name in (
+                ("long", "p17m"),
+                ("p14", "r914extended"),
+                ("rapid", "rapid"),
+            ):
                 profile = (TUNE / (name + ".json")).read_text()
                 (root / (name + ".json")).write_text(profile)
                 with (
@@ -113,8 +117,8 @@ class ProjectionTests(unittest.TestCase):
                     json.loads((root / (first[2] + ".json")).read_text()),
                     json.loads(profile),
                 )
-                self.assertEqual(run.call_count, 2 if key == "long" else 1)
-                if key == "long":
+                self.assertEqual(run.call_count, 2 if key in ("long", "p14") else 1)
+                if key in ("long", "p14"):
                     self.assertEqual(run.call_args.args[0][1], "p914/warmup.py")
 
 

@@ -19,7 +19,7 @@
   "--gpu-memory-utilization",
   ".66",
   "--max-num-batched-tokens",
-  "2048",
+  "2080",
   "--moe-backend",
   "humming",
   "--reasoning-parser",
@@ -41,5 +41,7 @@
   "--worker-extension-cls",
   "diagnostics.MemoryDiagnostics",
   "--pipeline-parallel-size",
-  "2"
+  "2",
+  "--scheduler-cls",
+  "long_mix.FrequentLongMixScheduler"
 ]

@@ -1,0 +1,18 @@
+{
+  "env": {
+    "NCCL_P2P_LEVEL": "SYS",
+    "NEMO_TP_OVERLAP": "1",
+    "NEMO_DECODE_ROWS": "4",
+    "NEMO_DECODE_GEMV": "/home/roccen/nemochonk-deploy/tune/comm-opt-1/p48/libtiny2.so",
+    "NEMO_EXTENDED_GEMV": "1"
+  },
+  "args": {
+    "--tensor-parallel-size": "4",
+    "--pipeline-parallel-size": "2",
+    "--gpu-memory-utilization": ".66",
+    "--speculative-config": "{\"method\": \"mtp\", \"num_speculative_tokens\": 3}",
+    "--max-num-batched-tokens": "2080",
+    "--scheduler-cls": "long_mix.FrequentLongMixScheduler"
+  },
+  "diag": false
+}
