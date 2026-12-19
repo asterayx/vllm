@@ -1,0 +1,8 @@
+[Unit]
+Description=Local model readiness metrics
+[Service]
+ExecStart=/usr/bin/python3 /home/roccen/aux-opt-p3036/telemetry/probe.py
+NoNewPrivileges=true
+Restart=on-failure
+[Install]
+WantedBy=default.target

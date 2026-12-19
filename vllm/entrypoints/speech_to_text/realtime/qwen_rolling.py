@@ -76,6 +76,8 @@ async def rolling(conn, stream, ms):
         template = f"<|im_start|>system\n<|im_end|>\n<|im_start|>user\n{audio}<|im_end|>\n<|im_start|>assistant\n"
         base = tok.encode(template, add_special_tokens=False)
         fixed = raw = text = ""
+        scope = str(uuid4())
+        from .qwen_windows import partition
         index = rev = prompt_count = generated = 0
         async for wave, boundary in windows(stream, ms * 16):
             # Qwen streaming prefix policy: two unfixed chunks, five tokens
@@ -93,6 +95,8 @@ async def rolling(conn, stream, ms):
                       "multi_modal_data": {"audio": wave}}
             parsed = parse_model_prompt(svc.model_config, prompt)
             (inp,) = await svc.renderer.render_cmpl_async([parsed])
+            partition(inp, scope)
+            inp["cache_salt"] = scope
             conn.request_id = f"rt-{conn.connection_id}-{uuid4()}"
             params = SamplingParams(temperature=0.0, max_tokens=384,
                                     output_kind=RequestOutputKind.FINAL_ONLY)
@@ -116,6 +120,7 @@ async def rolling(conn, stream, ms):
                                             "revision": rev, "text": text})
             if boundary:
                 fixed, raw, index = text, "", 0
+                scope = str(uuid4())
         await conn.websocket.send_json({"type": "transcription.done", "text": text,
             "usage": {"prompt_tokens": prompt_count, "completion_tokens": generated,
                       "total_tokens": prompt_count + generated}})

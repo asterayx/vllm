@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import asyncio
+import time
 import contextlib
 import json
 from collections.abc import AsyncGenerator
@@ -58,6 +59,7 @@ class RealtimeConnection:
 
         self._opus = None
         self._rolling = False
+        self._preview = False
         self._enhanced = False
         self._final_sent = False
         self._max_audio_filesize_mb = envs.VLLM_MAX_AUDIO_CLIP_FILESIZE_MB
@@ -119,10 +121,12 @@ class RealtimeConnection:
             if enhanced or self._enhanced:
                 if self.generation_task and not self.generation_task.done():
                     return await self.send_error("Finish current utterance first", "invalid_event")
-                if (fmt not in ("pcm16", "opus") or mode not in ("delta", "rolling")
+                if (fmt not in ("pcm16", "opus") or mode not in ("delta", "rolling", "preview")
                         or self.serving.model_cls.__name__ != "Qwen3ASRRealtimeGeneration"):
                     return await self.send_error("Unsupported ASR options", "invalid_event")
             session = SessionUpdate(**cfg)
+            if mode == "preview" and session.chunk_duration_ms not in (None,5000):
+                return await self.send_error("Preview requires 5000 ms final segments", "invalid_event")
             model = session.model
             if model is None:
                 await self.send_error("Missing required field: model", "invalid_event")
@@ -138,6 +142,7 @@ class RealtimeConnection:
             self._opus = decoder
             self._enhanced = enhanced
             self._rolling = mode == "rolling"
+            self._preview = mode == "preview"
             self._is_model_validated = True
             self._chunk_duration_ms = session.chunk_duration_ms
             if enhanced:
@@ -175,6 +180,8 @@ class RealtimeConnection:
                 if self._enhanced:
                     if len(audio_array) > 80000:
                         raise ValueError("Enhanced frames are limited to 5 seconds")
+                    if self._preview and self.first_pcm is None:
+                        self.first_pcm = time.monotonic()
                     await self.audio_queue.put(audio_array)
                 else:
                     self.audio_queue.put_nowait(audio_array)
@@ -203,6 +210,8 @@ class RealtimeConnection:
                     return await self.send_error("Invalid commit order", "invalid_event")
                 self._final_sent = commit_event.final
             if commit_event.final:
+                if self._preview:
+                    self.final_pcm = time.monotonic()
                 await self.audio_queue.put(None)
             else:
                 await self.start_generation()
@@ -227,6 +236,11 @@ class RealtimeConnection:
         audio_stream = self.audio_stream_generator()
         if self._enhanced:
             self.audio_queue = asyncio.Queue(maxsize=512)
+        if self._preview:
+            from .qwen_preview import preview
+            self.first_pcm = None
+            self.generation_task = asyncio.create_task(preview(self, self.audio_queue))
+            return
         if self._rolling:
             from .qwen_rolling import rolling
             self.generation_task = asyncio.create_task(

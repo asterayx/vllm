@@ -1,0 +1,27 @@
+[Unit]
+Description=Qwen3 ASR vLLM realtime inference backend
+After=aux-whisper-asr.service
+Wants=aux-whisper-asr.service
+StartLimitIntervalSec=600
+StartLimitBurst=3
+[Service]
+Type=simple
+WorkingDirectory=/home/roccen/asr-realtime-20261212
+ExecStart=/home/roccen/vllm-issue61-20261127/repo/.venv/bin/python -m vllm.entrypoints.openai.api_server --model /data/aux-models/Qwen3-ASR-1.7B-hf --served-model-name Qwen3-ASR-1.7B --host 127.0.0.1 --port 8007 --dtype bfloat16 --max-model-len 4096 --max-num-seqs 2 --max-num-batched-tokens 1024 --gpu-memory-utilization 0.10 --kv-cache-memory-bytes 536870912 --no-enable-extensible-kv-cache --enable-chunked-prefill --compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2]}' --no-numa-bind --limit-mm-per-prompt '{"audio":1}' --mm-processor-cache-gb 0 --hf-overrides '{"architectures": ["Qwen3ASRRealtimeGeneration"], "realtime_segment_duration_s": 5.0}'
+ExecStartPost=/home/roccen/vllm-issue61-20261127/repo/.venv/bin/python /home/roccen/aux-model-services-20261204/wait_ready.py 8007
+TimeoutStartSec=600
+TimeoutStopSec=120
+Restart=always
+RestartSec=15
+KillMode=control-group
+UMask=0077
+StandardOutput=append:/home/roccen/asr-realtime-20261212/engine-final.log
+StandardError=append:/home/roccen/asr-realtime-20261212/engine-final.log
+Environment="PYTHONPATH=/home/roccen/strata-issue64/repo-perf"
+Environment="CUDA_VISIBLE_DEVICES=6"
+Environment="CUDA_HOME=/usr/local/cuda-13.2"
+Environment="HF_HUB_OFFLINE=1"
+Environment="OMP_NUM_THREADS=4"
+Environment="PYTHONUNBUFFERED=1"
+[Install]
+WantedBy=default.target
