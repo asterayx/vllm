@@ -699,7 +699,10 @@ class MistralLarge5Model(nn.Module):
         self.num_residual_streams = config.num_residual_streams
         self.residual_in_fp32 = bool(getattr(config, "residual_in_fp32", False))
 
-        if get_pp_group().is_first_rank:
+        # The last PP stage also supplies the input embedding to the MTP head.
+        if get_pp_group().is_first_rank or (
+            get_pp_group().is_last_rank and vllm_config.speculative_config is not None
+        ):
             self.embed_tokens = VocabParallelEmbedding(
                 config.vocab_size,
                 config.hidden_size,

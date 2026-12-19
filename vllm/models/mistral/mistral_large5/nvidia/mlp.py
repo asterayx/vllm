@@ -3,6 +3,7 @@
 """Non-gated clamped squared-ReLU feed-forward network for Mistral Large 5."""
 
 import torch
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from torch import nn
 
 from vllm.model_executor.layers.fusion.quant_activation import QuantizedActivation
@@ -103,7 +104,9 @@ class ClampedReLU2FeedForward(nn.Module):
     def forward(
         self, hidden_states: torch.Tensor | QuantizedActivation
     ) -> torch.Tensor:
-        x, _ = self.w1(hidden_states)
+        x = _low_m(self.w1, hidden_states)
+        if x is None:
+            x, _ = self.w1(hidden_states)
         x = torch.ops.vllm.mistral_large5_clamped_relu2(x, self.clamp_scale)
         x, _ = call_row_parallel(self.w2, x)
         return x

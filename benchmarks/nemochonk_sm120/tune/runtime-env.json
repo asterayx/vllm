@@ -1,0 +1,10 @@
+{
+  "TUNE_DIAG_DIR": "/home/roccen/nemochonk-deploy/tune/comm-opt-1/rapid/diag",
+  "PYTORCH_ALLOC_CONF": "expandable_segments:True",
+  "VLLM_HUMMING_INPUT_QUANT_CONFIG": "{\"dtype\":\"float8e4m3\"}",
+  "VLLM_STRICT_QUANT_SCHEME": "1",
+  "NCCL_P2P_LEVEL": "SYS",
+  "NEMO_TP_OVERLAP": "1",
+  "NEMO_DECODE_ROWS": "4",
+  "NEMO_DECODE_GEMV": "/home/roccen/nemochonk-deploy/tune/comm-opt-1/p48/libtiny2.so"
+}

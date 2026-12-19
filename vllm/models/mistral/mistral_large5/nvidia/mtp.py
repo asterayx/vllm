@@ -402,6 +402,10 @@ class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
     def is_checkpoint_tensor_used(self, name: str) -> bool:
         return name.startswith("mtp_")
 
+    def is_unused_checkpoint_weight(self, name: str) -> bool:
+        # The Run:ai loader uses this hook before reading whole shards.
+        return not self.is_checkpoint_tensor_used(name)
+
     def _packed_weights_mapper(self) -> WeightsMapper:
         stacked: dict[str, tuple[str, int | str]] = {}
         for i in range(self.config.num_hidden_layers):

@@ -1,0 +1,12 @@
+{
+  "env": {
+    "NCCL_P2P_LEVEL": "SYS",
+    "NEMO_TP_OVERLAP": "1"
+  },
+  "args": {
+    "--tensor-parallel-size": "4",
+    "--pipeline-parallel-size": "2",
+    "--gpu-memory-utilization": ".66"
+  },
+  "diag": false
+}

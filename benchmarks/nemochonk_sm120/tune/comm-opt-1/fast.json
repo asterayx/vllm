@@ -1,0 +1,8 @@
+{
+  "env": {
+    "NCCL_P2P_LEVEL": "SYS",
+    "NCCL_TUNER_PLUGIN": "/home/roccen/nemochonk-deploy/tune/comm-opt-1/libtp8.so",
+    "NEMO_TP_OVERLAP": "1"
+  },
+  "diag": false
+}

@@ -12,6 +12,7 @@ import inspect
 import os
 
 import torch
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 import torch.nn.functional as F
 from torch import nn
 from transformers import PreTrainedConfig
@@ -1125,6 +1126,9 @@ class MistralGDPAttention(GatedDeltaNetAttention):
                 f"Expected an unquantized decay/beta weight, got {type(weight)}"
             )
             return _ll_bf16_linear(hidden_states, weight, LL_BF16_DISPATCH_MAX_TOKENS)
+        projected = _low_m(self.w_decay_beta, hidden_states)
+        if projected is not None:
+            return projected
         decay_beta, _ = self.w_decay_beta(hidden_states)
         return decay_beta
 

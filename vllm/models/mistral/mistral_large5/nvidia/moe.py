@@ -2,16 +2,18 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Latent shortcut MoE with clamped squared-ReLU activation for Mistral Large 5."""
 
+import os
 from collections.abc import Callable
 from functools import partial
 from typing import Literal, assert_never
 
 import torch
+from vllm.models.mistral.mistral_large5.nvidia.small_projection import project as _low_m
 from torch import nn
 from transformers import PreTrainedConfig
 
 from vllm.config import VllmConfig
-from vllm.distributed import tensor_model_parallel_all_reduce
+from vllm.distributed import get_tp_group, tensor_model_parallel_all_reduce
 from vllm.model_executor.layers.fused_moe import FusedMoEFactory, GateLinear
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
 from vllm.model_executor.layers.fused_moe.config import (
@@ -349,6 +351,22 @@ class MistralLatentMoE(nn.Module):
             assert bias_space == "score", f"{bias_space=} needs sigmoid scores"
             score_bias, routing_function = self.router_biases, None
 
+        # Keep both compute branches serial on the original stream. Only NCCL
+        # may overlap their computation, so the mixer and MoE can reuse scratch.
+        self.comm_stream = None
+        self.comm = None
+        if os.getenv("NEMO_TP_OVERLAP") == "1" and uses_wide_residual:
+            parallel = vllm_config.parallel_config
+            if (
+                not reduce_results or parallel.data_parallel_size != 1
+                or (parallel.tensor_parallel_size, parallel.pipeline_parallel_size)
+                not in {(8, 1), (4, 2)}
+            ):
+                raise ValueError("NEMO_TP_OVERLAP requires TP8 or TP4/PP2 and local MoE")
+            self.comm = get_tp_group().device_communicator.pynccl_comm
+            assert self.comm is not None and not self.comm.disabled
+            self.comm_stream = torch.cuda.Stream()
+
         self.experts = FusedMoEFactory(
             num_experts=num_experts,
             top_k=config.num_experts_per_tok,
@@ -367,8 +385,10 @@ class MistralLatentMoE(nn.Module):
             routed_scale_mode=RoutedScaleMode.ROUTER,
             router_logits_dtype=torch.float32,
             routed_experts_cls=ClampedReLU2RoutedExperts,
-            reduce_results=True,
+            reduce_results=self.comm_stream is None,
         )
+        if self.comm_stream is not None:
+            assert self.experts.moe_config.skip_final_all_reduce
         self.latent_size = latent_size
         self.hidden_size = hidden_size
         self.shared_experts = ClampedReLU2FeedForward(
@@ -377,7 +397,7 @@ class MistralLatentMoE(nn.Module):
             clamp_scale=clamp_scale,
             quant_config=quant_config,
             prefix=f"{prefix}.shared_experts",
-            reduce_results=reduce_results,
+            reduce_results=reduce_results and self.comm_stream is None,
         )
 
     def routed_prologue(
@@ -442,9 +462,31 @@ class MistralLatentMoE(nn.Module):
             routed_input, _ = self.routed_expert_down_proj(down_proj_input)
             routed_input = gather_routed(routed_input)
         else:
-            router_logits, _ = self.gate(router_input)
-            routed_input, _ = self.routed_expert_down_proj(down_proj_input)
+            router_logits = _low_m(self.gate, router_input)
+            if router_logits is None:
+                router_logits, _ = self.gate(router_input)
+            routed_input = _low_m(self.routed_expert_down_proj, down_proj_input)
+            if routed_input is None:
+                routed_input, _ = self.routed_expert_down_proj(down_proj_input)
         routed_output = self.experts(routed_input, router_logits)
+        side = self.comm_stream
+        if side is not None:
+            # All buffers are allocated on main and remain alive until the join.
+            # Explicit stream arguments keep PyNCCL ordering identical on all ranks.
+            assert scatter is None and gather_routed is None and self.comm is not None
+            main = torch.cuda.current_stream()
+            partial = routed_output.contiguous().clone()
+            routed = torch.empty_like(partial)
+            side.wait_stream(main)
+            self.comm.all_reduce(partial, out_tensor=routed, stream=side)
+            shared_partial = self.shared_experts(ffn_input).contiguous()
+            main.wait_stream(side)
+            shared = torch.empty_like(shared_partial)
+            side.wait_stream(main)
+            self.comm.all_reduce(shared_partial, out_tensor=shared, stream=side)
+            projected = self.routed_epilogue(routed, reduced=True)
+            main.wait_stream(side)
+            return projected, shared
         if scatter is not None:
             routed_output = scatter(routed_output)
         routed_output = self.routed_expert_norm(routed_output)
