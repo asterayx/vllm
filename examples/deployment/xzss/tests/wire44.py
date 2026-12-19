@@ -28,7 +28,9 @@ def pcm_decode(frames):
     return bytes(data)
 
 
-async def replay(w, codec="opus", pace=False, mode="preview", width=7):
+async def replay(
+    w, codec="opus", pace=False, mode="preview", width=7, *, batch_digests=None
+):
     frames = (
         list(packets(w))
         if codec == "opus"
@@ -107,7 +109,11 @@ async def replay(w, codec="opus", pace=False, mode="preview", width=7):
     for i in range(0, len(data), 160000):
         z = np.frombuffer(data[i : i + 160000], "<i2").astype("float32") / 32768
         expected.append((str(len(z)), hashlib.sha256(z.tobytes()).hexdigest()))
-    assert got == expected, (got, expected)
+    if batch_digests is None:
+        assert got == expected, (got, expected)
+    else:
+        # Concurrent sessions share one log. The caller verifies the batch.
+        batch_digests.extend(expected)
     return dict(
         text=clean(raw), segments=segments, trace=trace, verified_samples=len(data) // 2
     )

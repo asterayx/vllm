@@ -102,7 +102,61 @@ async def trial(evidence, expected):
     )
 
 
+async def early():
+    """Hold one ambiguous snapshot. Require independent evidence at commit."""
+    sent = []
+
+    async def send_json(obj):
+        sent.append(obj)
+
+    conn = NS(
+        _final_sent=False,
+        _is_connected=True,
+        first_pcm=time.monotonic(),
+        websocket=NS(send_json=send_json),
+    )
+
+    def preview():
+        view = q.ContinuousPreview(conn)
+        view.previous = view.fixed = view.last_text = left
+        view.left_audio = np.zeros(SIDE, dtype=np.float32)
+        view.window = np.zeros(80000, dtype=np.float32)
+        return view
+
+    with patch.dict(os.environ, XZ_ASR_VERIFY_BOUNDARY="1"):
+        view = preview()
+        with patch.object(q, "recognize", return_value="政府的态度。"):
+            await view.update(0, view.window[:8000])
+            assert not sent and view.due == 16000
+            await view.update(0, view.window[:16000])
+            assert sent.pop()["text"] == left + "政府的态度。"
+        with patch.object(q, "recognize", side_effect=[right, one]):
+            await view.update(0, view.window[:16000])
+            msg = sent.pop()
+            assert msg["stable_chars"] == len(left)
+            assert msg["text"] == left + "十分轻慢。"
+            assert view.evidence is None
+        view.used = 80000
+        with patch.object(q, "recognize", return_value=two):
+            await view.commit("language Chinese<asr_text>" + right)
+            assert sent.pop()["text"] == left + right
+        view = preview()
+        with patch.object(q, "recognize", return_value="现在开始。"):
+            await view.update(0, view.window[:8000])
+            assert sent.pop()["text"] == left + "现在开始。"
+        with patch.object(q, "recognize", side_effect=[right, TimeoutError()]):
+            await view.update(0, view.window[:16000])
+            assert sent.pop()["text"] == left + right
+    with patch.dict(os.environ, XZ_ASR_VERIFY_BOUNDARY="0"):
+        view = preview()
+        with patch.object(q, "recognize", return_value="政府的态度。"):
+            await view.update(0, view.window[:8000])
+            assert sent.pop()["text"] == left + "政府的态度。"
+
+
+
 async def main():
+    await early()
     guard()
     for e in [
         two,

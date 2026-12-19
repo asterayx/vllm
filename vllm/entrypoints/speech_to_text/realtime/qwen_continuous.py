@@ -8,7 +8,7 @@ import time
 import numpy as np
 from prometheus_client import Counter, Histogram
 
-from .qwen_boundary import SIDE, TIMED, candidate, trim_count
+from .qwen_boundary import EDGE, HAN, SIDE, TIMED, candidate, trim_count
 from .qwen_preview import Preview
 
 GAP = Histogram(
@@ -95,7 +95,7 @@ class ContinuousPreview(Preview):
         if not match or self.left_audio is None or len(self.left_audio) != SIDE:
             return new
         if self.evidence is None:
-            if len(samples) < 8000 or (not final and len(samples) < 24000):
+            if len(samples) < 8000 or (not final and len(samples) < 2 * STEP):
                 return new
             epoch = self.epoch
             joined = np.concatenate((self.left_audio, samples[:SIDE]))
@@ -112,6 +112,10 @@ class ContinuousPreview(Preview):
                 return new
             if self.epoch != epoch:
                 return new
+            # Keep the one-second check provisional. Use the usual longer
+            # window for later drafts and for the official segment.
+            if not final and len(samples) < 24000:
+                return new[trim_count(match, evidence) :]
             # An early look can lack the right-hand context. Give the final
             # a chance to check the complete window instead of caching a miss.
             if not final and len(samples) < 32000 and not trim_count(match, evidence):
@@ -129,6 +133,17 @@ class ContinuousPreview(Preview):
             ):
                 return
             if self.verify:
+                # The first half-second can echo the entire committed suffix.
+                # Wait for context once, never suppress a commit on text alone.
+                word = draft.rstrip(EDGE)
+                if (
+                    len(samples) < 2 * STEP
+                    and 4 <= len(word) <= 8
+                    and HAN.fullmatch(word)
+                    and self.previous.rstrip(EDGE).endswith(word)
+                ):
+                    self.due = 2 * STEP
+                    return
                 draft = await self.checked(draft, samples, final=False)
                 if (
                     epoch != self.epoch
