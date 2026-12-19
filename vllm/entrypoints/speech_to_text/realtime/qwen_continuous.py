@@ -8,6 +8,7 @@ import time
 import numpy as np
 from prometheus_client import Counter, Histogram
 
+from .qwen_boundary import SIDE, TIMED, candidate, trim_count
 from .qwen_preview import Preview
 
 GAP = Histogram(
@@ -21,13 +22,13 @@ STEP = 8000
 RETRY = 3200
 
 
-async def recognize(samples):
+async def recognize(samples, *, timed=False):
     reader, writer = await asyncio.open_unix_connection(
         os.environ["XZ_ASR_DRAFT_SOCKET"]
     )
     try:
         writer.write(
-            struct.pack("!I", len(samples))
+            struct.pack("!I", len(samples) | (TIMED if timed else 0))
             + samples.astype("<f4", copy=False).tobytes()
         )
         await writer.drain()
@@ -48,6 +49,13 @@ class ContinuousPreview(Preview):
         self.changed_at = None
         self.due = STEP
         self.sending = asyncio.Lock()
+        self.verify = os.getenv("XZ_ASR_VERIFY_BOUNDARY") == "1"
+        self.raw_end = 0
+        self.previous = ""
+        self.left_audio = None
+        self.window = None
+        self.used = 0
+        self.evidence = None
 
     async def emit(self, text):
         async with self.sending:
@@ -67,7 +75,49 @@ class ContinuousPreview(Preview):
 
     async def commit(self, raw):
         self.invalidate()
-        await super().commit(raw)
+        if not self.verify or self.window is None:
+            await super().commit(raw)
+            return
+        # Native generation is cumulative. Keep its cursor separate from
+        # the displayed prefix, whose length may be shorter after a correction.
+        new = self.clean(raw[self.raw_end :])
+        self.raw_end = len(raw)
+        samples = self.window[: self.used]
+        new = await self.checked(new, samples, final=True)
+        self.fixed += new
+        self.previous = new
+        self.left_audio = samples[-SIDE:].copy()
+        self.evidence = None
+        await self.emit(self.fixed)
+
+    async def checked(self, new, samples, *, final):
+        match = candidate(self.previous, new)
+        if not match or self.left_audio is None or len(self.left_audio) != SIDE:
+            return new
+        if self.evidence is None:
+            if len(samples) < 8000 or (not final and len(samples) < 24000):
+                return new
+            epoch = self.epoch
+            joined = np.concatenate((self.left_audio, samples[:SIDE]))
+            try:
+                evidence = await asyncio.wait_for(recognize(joined, timed=True), 0.25)
+            except (
+                OSError,
+                asyncio.IncompleteReadError,
+                ValueError,
+                RuntimeError,
+                TimeoutError,
+            ):
+                MISSED.inc()
+                return new
+            if self.epoch != epoch:
+                return new
+            # An early look can lack the right-hand context. Give the final
+            # a chance to check the complete window instead of caching a miss.
+            if not final and len(samples) < 32000 and not trim_count(match, evidence):
+                return new
+            self.evidence = evidence
+        return new[trim_count(match, self.evidence) :]
 
     async def update(self, epoch, samples):
         try:
@@ -78,6 +128,14 @@ class ContinuousPreview(Preview):
                 or not self.conn._is_connected
             ):
                 return
+            if self.verify:
+                draft = await self.checked(draft, samples, final=False)
+                if (
+                    epoch != self.epoch
+                    or self.conn._final_sent
+                    or not self.conn._is_connected
+                ):
+                    return
             if not draft or self.fixed + draft == self.last_text:
                 self.due = len(samples) + RETRY
                 return
@@ -93,6 +151,7 @@ class ContinuousPreview(Preview):
 
     async def tap(self, stream):
         buf = np.empty(SEGMENT, dtype=np.float32)
+        self.window = buf
         used = 0
         try:
             async for chunk in stream:
@@ -100,14 +159,20 @@ class ContinuousPreview(Preview):
                 # Discard any previous job before yielding the closing frame.
                 if used + len(chunk) >= SEGMENT:
                     self.invalidate()
-                    used = used + len(chunk) - SEGMENT
-                    if used:
-                        buf[:used] = chunk[-used:]
+                    take = SEGMENT - used
+                    buf[used:] = chunk[:take]
+                    used = len(chunk) - take
+                    self.used = SEGMENT
                     self.due = STEP
                 else:
                     buf[used : used + len(chunk)] = chunk
                     used += len(chunk)
+                    self.used = used
                 yield chunk
+                if self.used == SEGMENT:
+                    if used:
+                        buf[:used] = chunk[-used:]
+                    self.used = used
                 if (
                     used < self.due
                     or used > 73600

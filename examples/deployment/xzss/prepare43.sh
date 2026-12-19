@@ -19,7 +19,7 @@ echo "f6b2a72ebcb1ac7a764d4cfccd886e6bcb2a95c4657c2199d0ba95ed4b9ea71a  $model.t
 tar --no-same-owner -xjf "$model.tar.bz2" "$model/model.int8.onnx" "$model/tokens.txt" "$model/LICENSE" "$model/README.md"
 cp -a --reflink=auto "$base/engine" engine
 rt=vllm/entrypoints/speech_to_text/realtime
-cp "$source_dir"/../../../"$rt"/{connection,qwen_continuous,qwen_preview,qwen_rolling,qwen_windows}.py candidate/
+cp "$source_dir"/../../../"$rt"/{connection,qwen_boundary,qwen_continuous,qwen_preview,qwen_rolling,qwen_windows}.py candidate/
 cp candidate/*.py "engine/$rt/"
 cp "$source_dir"/{draft_cpu,deploy43}.py .
 cp "$source_dir"/tests/*.{py,service} .
