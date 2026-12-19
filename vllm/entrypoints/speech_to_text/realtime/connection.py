@@ -24,6 +24,7 @@ from .protocol import (
     InputAudioBufferAppend,
     InputAudioBufferCommit,
     SessionCreated,
+    SessionUpdate,
     TranscriptionDelta,
     TranscriptionDone,
 )
@@ -53,7 +54,12 @@ class RealtimeConnection:
 
         self._is_connected = False
         self._is_model_validated = False
+        self._chunk_duration_ms: int | None = None
 
+        self._opus = None
+        self._rolling = False
+        self._enhanced = False
+        self._final_sent = False
         self._max_audio_filesize_mb = envs.VLLM_MAX_AUDIO_CLIP_FILESIZE_MB
 
     async def handle_connection(self):
@@ -106,7 +112,18 @@ class RealtimeConnection:
         event_type = event.get("type")
         if event_type == "session.update":
             logger.debug("Session updated: %s", event)
-            model = event.get("model")
+            cfg = dict(event)
+            enhanced = "input_audio_format" in cfg or "transcription_mode" in cfg
+            fmt = cfg.pop("input_audio_format", "pcm16")
+            mode = cfg.pop("transcription_mode", "delta")
+            if enhanced or self._enhanced:
+                if self.generation_task and not self.generation_task.done():
+                    return await self.send_error("Finish current utterance first", "invalid_event")
+                if (fmt not in ("pcm16", "opus") or mode not in ("delta", "rolling")
+                        or self.serving.model_cls.__name__ != "Qwen3ASRRealtimeGeneration"):
+                    return await self.send_error("Unsupported ASR options", "invalid_event")
+            session = SessionUpdate(**cfg)
+            model = session.model
             if model is None:
                 await self.send_error("Missing required field: model", "invalid_event")
                 return
@@ -114,11 +131,31 @@ class RealtimeConnection:
             if err is not None:
                 await self.send_error(err.error.message, "model_not_found")
                 return
+            decoder = None
+            if fmt == "opus":
+                from .qwen_rolling import Opus
+                decoder = Opus()
+            self._opus = decoder
+            self._enhanced = enhanced
+            self._rolling = mode == "rolling"
             self._is_model_validated = True
+            self._chunk_duration_ms = session.chunk_duration_ms
+            if enhanced:
+                await self.websocket.send_json({
+                    "type": "session.updated", "model": model,
+                    "input_audio_format": fmt, "transcription_mode": mode,
+                    "chunk_duration_ms": self._chunk_duration_ms or 5000,
+                })
         elif event_type == "input_audio_buffer.append":
-            append_event = InputAudioBufferAppend(**event)
+            if self._enhanced and (self._final_sent or not self.generation_task
+                                   or self.generation_task.done()):
+                return await self.send_error("Start an utterance first", "invalid_event")
             try:
-                audio_bytes = base64.b64decode(append_event.audio)
+                if self._opus:
+                    audio_bytes = self._opus.decode(event.get("packets"))
+                else:
+                    append_event = InputAudioBufferAppend(**event)
+                    audio_bytes = base64.b64decode(append_event.audio)
                 # Convert PCM16 bytes to float32 numpy array
                 audio_array = (
                     np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32)
@@ -135,7 +172,12 @@ class RealtimeConnection:
                     raise VLLMValidationError("Can't process empty audio.")
 
                 # Put audio chunk in queue
-                self.audio_queue.put_nowait(audio_array)
+                if self._enhanced:
+                    if len(audio_array) > 80000:
+                        raise ValueError("Enhanced frames are limited to 5 seconds")
+                    await self.audio_queue.put(audio_array)
+                else:
+                    self.audio_queue.put_nowait(audio_array)
 
             except Exception as e:
                 logger.error("Failed to decode audio: %s", e)
@@ -155,8 +197,13 @@ class RealtimeConnection:
 
             commit_event = InputAudioBufferCommit(**event)
             # final signals that the audio is finished
+            if self._enhanced:
+                active = bool(self.generation_task and not self.generation_task.done())
+                if active != commit_event.final or (commit_event.final and self._final_sent):
+                    return await self.send_error("Invalid commit order", "invalid_event")
+                self._final_sent = commit_event.final
             if commit_event.final:
-                self.audio_queue.put_nowait(None)
+                await self.audio_queue.put(None)
             else:
                 await self.start_generation()
         else:
@@ -178,11 +225,19 @@ class RealtimeConnection:
 
         # Create audio stream generator
         audio_stream = self.audio_stream_generator()
+        if self._enhanced:
+            self.audio_queue = asyncio.Queue(maxsize=512)
+        if self._rolling:
+            from .qwen_rolling import rolling
+            self.generation_task = asyncio.create_task(
+                rolling(self, audio_stream, self._chunk_duration_ms or 5000)
+            )
+            return
         input_stream = asyncio.Queue[list[int]]()
 
         # Transform to StreamingInput generator
         streaming_input_gen = self.serving.transcribe_realtime(
-            audio_stream, input_stream
+            audio_stream, input_stream, chunk_duration_ms=self._chunk_duration_ms
         )
 
         # Start generation task
@@ -223,14 +278,37 @@ class RealtimeConnection:
                 skip_clone=True,
             )
 
-            # Pass the streaming input generator to the engine
-            # The engine will consume audio chunks as they arrive and
-            # stream back transcription results incrementally
-            result_gen = self.serving.engine_client.generate(
-                prompt=streaming_input_gen,
-                sampling_params=sampling_params,
-                request_id=request_id,
-            )
+            # Qwen sends complete prompts per audio segment. Reusing a
+            # resumable request also feeds earlier transcripts back into it.
+            independent = self.serving.model_cls.__name__ == "Qwen3ASRRealtimeGeneration"
+
+            async def generate_segments():
+                nonlocal prompt_token_ids_len
+                async for segment in streaming_input_gen:
+                    if not self._is_connected:
+                        return
+                    self.request_id = f"{request_id}-{uuid4()}"
+                    counted = False
+                    async for result in self.serving.engine_client.generate(
+                        prompt=segment.prompt,
+                        sampling_params=sampling_params.clone(),
+                        request_id=self.request_id,
+                    ):
+                        if not counted and result.prompt_token_ids:
+                            prompt_token_ids_len += len(result.prompt_token_ids)
+                            counted = True
+                        yield result
+                    self.request_id = None
+
+            if independent:
+                self.request_id = None
+                result_gen = generate_segments()
+            else:
+                result_gen = self.serving.engine_client.generate(
+                    prompt=streaming_input_gen,
+                    sampling_params=sampling_params,
+                    request_id=request_id,
+                )
 
             # Stream results back to client as they're generated
             async for output in result_gen:
@@ -242,7 +320,8 @@ class RealtimeConnection:
                     full_text += delta
 
                     # append output to input
-                    input_stream.put_nowait(list(output.outputs[0].token_ids))
+                    if not independent:
+                        input_stream.put_nowait(list(output.outputs[0].token_ids))
                     await self.send(TranscriptionDelta(delta=delta))
 
                     completion_tokens_len += len(output.outputs[0].token_ids)
@@ -285,7 +364,8 @@ class RealtimeConnection:
     async def cleanup(self):
         """Cleanup resources."""
         # Signal audio stream to stop
-        self.audio_queue.put_nowait(None)
+        with contextlib.suppress(asyncio.QueueFull):
+            self.audio_queue.put_nowait(None)
 
         # Abort the engine request. Cancelling the asyncio task alone does NOT
         # abort the underlying engine request: a request parked in the
@@ -312,3 +392,4 @@ class RealtimeConnection:
                 logger.exception("Error awaiting cancelled generation task")
 
         logger.debug("Connection cleanup complete: %s", self.connection_id)
+

@@ -32,6 +32,7 @@ class SessionUpdate(OpenAIBaseModel):
 
     type: Literal["session.update"] = "session.update"
     model: str | None = None
+    chunk_duration_ms: int | None = Field(default=None, ge=1000, le=5000, strict=True)
 
 
 class SessionCreated(OpenAIBaseModel):
@@ -63,3 +64,4 @@ class ErrorEvent(OpenAIBaseModel):
     type: Literal["error"] = "error"
     error: str
     code: str | None = None
+

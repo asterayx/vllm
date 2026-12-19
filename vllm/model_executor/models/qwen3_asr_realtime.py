@@ -17,6 +17,7 @@
 """Inference-only Qwen3-ASR realtime model."""
 
 import asyncio
+import math
 from collections.abc import AsyncGenerator, Mapping
 
 import numpy as np
@@ -191,7 +192,13 @@ class Qwen3ASRRealtimeGeneration(Qwen3ASRForConditionalGeneration, SupportsRealt
         tokenizer = cached_tokenizer_from_config(model_config)
 
         # Use a small segment size for low-latency streaming.
-        segment_duration_s = 5.0
+        segment_duration_s = float(
+            getattr(model_config.hf_config, "realtime_segment_duration_s", 5.0)
+        )
+        if not math.isfinite(segment_duration_s) or (
+            segment_duration_s * sampling_rate < 1
+        ):
+            raise ValueError("realtime_segment_duration_s must be finite and positive")
         buffer = Qwen3ASRRealtimeBuffer(
             sampling_rate=sampling_rate,
             segment_duration_s=segment_duration_s,

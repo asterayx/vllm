@@ -3,6 +3,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from copy import copy
 from functools import cached_property
 from typing import Literal, cast
 
@@ -56,6 +57,8 @@ class OpenAIServingRealtime(GenerateBaseServing):
         self,
         audio_stream: AsyncGenerator[np.ndarray, None],
         input_stream: asyncio.Queue[list[int]],
+        *,
+        chunk_duration_ms: int | None = None,
     ) -> AsyncGenerator[StreamingInput, None]:
         """Transform audio stream into StreamingInput for engine.generate().
 
@@ -71,6 +74,10 @@ class OpenAIServingRealtime(GenerateBaseServing):
 
         """
         model_config = self.model_config
+        if chunk_duration_ms is not None:
+            model_config = copy(model_config)
+            model_config.hf_config = copy(model_config.hf_config)
+            model_config.hf_config.realtime_segment_duration_s = chunk_duration_ms / 1000
         renderer = self.renderer
 
         # mypy is being stupid
@@ -87,3 +94,4 @@ class OpenAIServingRealtime(GenerateBaseServing):
             (engine_input,) = await renderer.render_cmpl_async([parsed_prompt])
 
             yield StreamingInput(prompt=engine_input)
+
