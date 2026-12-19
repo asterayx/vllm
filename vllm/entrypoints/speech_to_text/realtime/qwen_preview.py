@@ -140,6 +140,9 @@ class Preview:
         used=0
         next_at=9600
         async for chunk in stream:
+            if self.visible:
+                yield chunk
+                continue
             yield chunk
             while len(chunk):
                 n=min(len(chunk),len(buf)-used)

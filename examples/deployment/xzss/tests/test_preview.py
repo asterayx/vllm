@@ -40,7 +40,7 @@ async def check(allow):
         original = [x.copy() async for x in view.tap(source())]
     assert np.array_equal(np.concatenate(original), signal)
     if allow:
-        assert drafts == [9600, 35200, 16000], drafts
+        assert drafts == [9600], drafts
     else:
         assert drafts == []
     await view.commit("language Chinese<asr_text>我们")
