@@ -1,7 +1,8 @@
-import json, urllib.request, urllib.parse, math
+import json, urllib.request, urllib.parse, time
 from pathlib import Path
 
-base = json.load(open("dashboard.json"))
+output = Path(__file__).with_name("dashboard.json")
+base = json.loads(output.read_text())
 ds = dict(type="prometheus", uid="prometheus")
 d = dict(
     title="XZSS  /  四模型推理集群",
@@ -12,10 +13,10 @@ d = dict(
     refresh="5s",
     time={"from": "now-30m", "to": "now"},
     panels=[],
-    version=base.get("version", 1) + 1,
+    version=4,
     editable=True,
     graphTooltip=1,
-    description="RTX PRO 5000 × 8  ·  NemoChonk TP4 × PP2  ·  Qwen3 Embedding / Reranker / ASR  ·  5 分钟窗口，空白或 — 表示无样本。",
+    description="RTX PRO 5000 × 8  ·  NemoChonk TP4 × PP2  ·  Qwen3 Embedding / Reranker / ASR  ·  模型速率及分位数按 5 分钟统计。GPU 曲线跟随右上角时间范围，按采样区间保留峰值。空白或 — 表示无样本。",
 )
 
 
@@ -329,13 +330,16 @@ series(
     "ms",
     "首 token 和分段为引擎耗时。预览首字从收到首帧起计，定稿从收到 final 起计。文字变化间隔含停顿和定稿，去除重复文本。无预览流量时不画预览线。",
 )
-for x, w, title, metric, unit, mx, warn, crit in [
+# Use the same color for a given device on every chart.
+gpu_colors = [B, C, G, "#BEDB61", O, "#FF8B55", R, L]
+gpu_metrics = [
     (0, 5, "GPU 负载", "GPU_UTIL", "percent", 100, 101, 102),
     (5, 5, "显存占用", "FB_USED", "suffix:GiB", 72, 64, 68),
     (10, 5, "显存读写负载", "MEM_COPY_UTIL", "percent", 100, 80, 95),
     (15, 4, "温度", "GPU_TEMP", "celsius", 100, 78, 85),
     (19, 5, "功耗", "POWER_USAGE", "watt", 400, 300, 360),
-]:
+]
+for x, w, title, metric, unit, mx, warn, crit in gpu_metrics:
     p = panel(
         x,
         11,
@@ -369,26 +373,69 @@ for x, w, title, metric, unit, mx, warn, crit in [
         valueMode="color",
         showUnfilled=True,
         namePlacement="left",
-        text=dict(titleSize=12, valueSize=12),
+        text=dict(titleSize=11, valueSize=11),
         minVizHeight=8,
         barSize="auto",
     )
+# The bars above stay instant queries. A single range query per metric
+# fetches all cards, retaining short bursts even at low chart resolution.
+for x, w, title, metric, unit, mx, warn, crit in gpu_metrics:
+    expr = "max by (gpu) (max_over_time(" + gpu(metric) + "[$__interval]))"
+    if metric == "FB_USED":
+        expr += " / 1024"
+    p = panel(
+        x, 18, w, 6, title + "  ·  历史", "timeseries",
+        [("G{{gpu}}", expr)],
+        "G0–G7 与上方卡号一致。每点为显示区间内的最高采样值，采集间隔 5 秒。"
+        "悬停可对比八卡，点击图例可单独查看一张卡，拖选时间段可放大。",
+        unit=unit, decimals=2 if metric == "FB_USED" else 0,
+    )
+    p["interval"] = "5s"
+    p["maxDataPoints"] = 480
+    custom = dict(
+        drawStyle="line", lineInterpolation="linear", lineWidth=2,
+        fillOpacity=0, showPoints="never", spanNulls=False,
+        axisPlacement="auto", axisCenteredZero=False,
+    )
+    if unit == "percent":
+        p["fieldConfig"]["defaults"].update(min=0, max=100)
+    elif metric == "POWER_USAGE":
+        p["fieldConfig"]["defaults"]["min"] = 0
+    p["fieldConfig"]["defaults"]["custom"] = custom
+    p["fieldConfig"]["overrides"] = [
+        dict(
+            matcher=dict(id="byName", options=f"G{i}"),
+            properties=[dict(id="color", value=dict(mode="fixed", fixedColor=color))],
+        )
+        for i, color in enumerate(gpu_colors)
+    ]
+    p["options"] = dict(
+        legend=dict(displayMode="list", placement="bottom", showLegend=True),
+        tooltip=dict(mode="multi", sort="desc"),
+    )
+
+
 if __name__ == "__main__":
     for p in d["panels"]:
         for t in p["targets"]:
             q = t["expr"]
-            try:
-                seriesdata = json.load(
-                    urllib.request.urlopen(
-                        "http://localhost:19090/api/v1/query?"
-                        + urllib.parse.urlencode(dict(query=q))
-                    )
-                )["data"]["result"]
-            except Exception:
-                print(q)
-                raise
+            history = "$__interval" in q
+            params = dict(query=q.replace("$__interval", "5s"))
+            if history:
+                end = int(time.time()) // 5 * 5
+                params.update(start=end - 1800, end=end, step=5)
+            api = "query_range" if history else "query"
+            url = "http://localhost:19090/api/v1/" + api
+            with urllib.request.urlopen(
+                url + "?" + urllib.parse.urlencode(params), timeout=10
+            ) as response:
+                seriesdata = json.load(response)["data"]["result"]
+            if history:
+                assert {s["metric"]["gpu"] for s in seriesdata} == set("01234567")
+                assert len(seriesdata) == 8 and all(len(s["values"]) > 1 for s in seriesdata)
+                continue
             if not seriesdata and "xz_asr_preview" in q:
                 continue
             assert len(seriesdata) == 1, (q, len(seriesdata))
     print("validated", len(d["panels"]), sum(len(p["targets"]) for p in d["panels"]))
-    Path("dashboard.json").write_text(json.dumps(d, ensure_ascii=False, indent=2))
+    output.write_text(json.dumps(d, ensure_ascii=False, indent=2))
