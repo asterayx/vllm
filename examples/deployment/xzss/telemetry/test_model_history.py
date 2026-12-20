@@ -23,7 +23,20 @@ class TestModelHistory(unittest.TestCase):
                     self.assertTrue(0 <= x < 24)
                     self.assertNotIn((x, y), cells)
                     cells.add((x, y))
-        self.assertEqual(ids, set(range(1, 33)))
+        self.assertEqual(ids, set(range(1, 37)))
+
+    def test_gateway_metrics(self):
+        panels = {p["id"]: p for p in build.d["panels"]}
+        for n, stage in enumerate(["first", "retry", "final", None], start=33):
+            targets = panels[n]["targets"]
+            self.assertEqual(len(targets), 5)
+            for t in targets:
+                self.assertTrue(t["range"] and not t["instant"])
+                self.assertIn('job="xz-gateway"', t["expr"])
+                if stage:
+                    self.assertIn(f'stage="{stage}"', t["expr"])
+                else:
+                    self.assertIn("xz_gateway_business_5xx_total", t["expr"])
 
     def test_card_coverage(self):
         panels = {p["id"]: p for p in build.d["panels"]}

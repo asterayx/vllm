@@ -13,7 +13,7 @@ d = dict(
     refresh="5s",
     time={"from": "now-30m", "to": "now"},
     panels=[],
-    version=5,
+    version=6,
     editable=True,
     graphTooltip=1,
     description="RTX PRO 5000 × 8  ·  NemoChonk TP4 × PP2  ·  Qwen3 Embedding / Reranker / ASR  ·  模型速率及分位数按 5 分钟统计。GPU 曲线跟随右上角时间范围，按采样区间保留峰值。空白或 — 表示无样本。",
@@ -521,6 +521,36 @@ p["options"] = dict(
     mergeValues=True, showValue="never", rowHeight=0.75,
     legend=dict(showLegend=False), tooltip=dict(mode="multi", sort="none"),
 )
+
+# Per-backend counters are independent from engine error totals. Missing
+# scrapes stay missing, so exporter outages do not look like zero failures.
+for column, (label, stage, note) in enumerate([
+    ("探测首次失败", "first", "每轮健康探测的首次失败，包含随后重试恢复的情况。"),
+    ("探测重试失败", "retry", "只有传输错误才重试一次。明确的非 2xx 状态不会重试。"),
+    ("探测最终失败", "final", "重试后仍失败或直接返回失败状态的探测，对应上方就绪时间轴。"),
+    ("业务 5xx", None, "推理 POST 或实时 WebSocket 握手的 5xx。包含网关连接异常和上游返回的 5xx，排除健康检查、模型发现和监控抓取。已建立的流中途断开不计入。"),
+]):
+    items = []
+    for name, backend, color in [
+        ("主模型", "chat", B), ("Embed", "embedding", G),
+        ("Rerank", "reranker", O), ("ASR 实时", "asr_realtime", L),
+        ("ASR 文件", "asr", C),
+    ]:
+        metric = "xz_gateway_business_5xx_total"
+        labels = f'job="xz-gateway",backend="{backend}"'
+        if stage:
+            metric = "xz_gateway_health_failures_total"
+            labels += f',stage="{stage}"'
+        expr = "sum(increase(" + metric + "{" + labels + "}[5m]))"
+        items.append((name, expr, "short", 1, color))
+    p = history(
+        column * 6, 35, "网关  /  " + label + " · 5m", items,
+        note + "每点为过去 5 分钟的增量估算。四项存在重叠，不应相加。",
+    )
+    p["gridPos"]["h"] = 6
+    p["fieldConfig"]["defaults"]["custom"]["axisSoftMax"] = 1
+
+
 
 # Preserve links to the original 24 panels, including the GPU overview.
 d["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
