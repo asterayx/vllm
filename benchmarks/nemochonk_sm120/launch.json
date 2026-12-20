@@ -43,5 +43,6 @@
   "--pipeline-parallel-size",
   "2",
   "--scheduler-cls",
-  "long_mix.AdaptiveLongMixScheduler"
+  "long_mix.AdaptiveLongMixScheduler",
+  "--enable-prompt-tokens-details"
 ]

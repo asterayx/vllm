@@ -4,6 +4,15 @@
 `vllm/models/mistral/mistral_large5/nvidia/`。最终方案使用 TP4×PP2、MTP3、
 FULL_DECODE_ONLY、单请求投影内核和混合负载下的解码窗口。FP8 草稿输出头仅保留历史对比数据。
 
+## 客户端缓存统计
+
+当前 launch.json 和 switch.py long 启用 --enable-prompt-tokens-details。
+Chat Completions 的 usage.prompt_tokens_details.cached_tokens 是当次命中的输入 token 数，
+除以非零的 usage.prompt_tokens 可得本次命中比例。流式请求加上
+`"stream_options": {"include_usage": true}`，从 [DONE] 之前的最后一个数据事件读取 usage。
+该开关只控制用量信息。前缀缓存由引擎配置，主模型重启后需要重新积累。
+空闲时可用 python3 check_cache.py 经本机网关发送同一提示三次，验证普通和流式返回。
+
 ## 离线核对
 
 在本目录执行 `python3 -m unittest -v test_snapshot test_p914 test_p1517 test_p1821`，用 Python 标准库检查配置一致性、

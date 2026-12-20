@@ -30,6 +30,7 @@ class ConcurrencyTests(unittest.TestCase):
         cfg = read(TUNE / f"{ACTIVE}.json")
         self.assertEqual(cfg, REPORT["profiles"][ACTIVE])
         args = read(ROOT / "launch.json")
+        self.assertEqual(args.count("--enable-prompt-tokens-details"), 1)
         env = read(ROOT / "tune/runtime-env.json")
         prev = read(TUNE / "p17m.json")
         self.assertEqual(cfg["env"], prev["env"])

@@ -36,6 +36,9 @@ def config(tag):
  for k,v in cfg.get('args',{}).items():
   if k not in cmd:cmd.extend([k,str(v)])
   else:cmd[cmd.index(k)+1]=str(v)
+ # Keep the client usage flag when reapplying the production long profile.
+ if tag.startswith("switch-long-") and "--enable-prompt-tokens-details" not in cmd:
+  cmd.append("--enable-prompt-tokens-details")
  if cfg.get("sharded"):cmd.append("--enable-batch-sharded-sampling")
  if cfg.get('argmax'):
   i=cmd.index('--speculative-config')+1
