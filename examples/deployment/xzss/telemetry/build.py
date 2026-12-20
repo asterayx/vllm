@@ -13,7 +13,7 @@ d = dict(
     refresh="5s",
     time={"from": "now-30m", "to": "now"},
     panels=[],
-    version=4,
+    version=5,
     editable=True,
     graphTooltip=1,
     description="RTX PRO 5000 × 8  ·  NemoChonk TP4 × PP2  ·  Qwen3 Embedding / Reranker / ASR  ·  模型速率及分位数按 5 分钟统计。GPU 曲线跟随右上角时间范围，按采样区间保留峰值。空白或 — 表示无样本。",
@@ -41,8 +41,8 @@ def panel(x, y, w, h, title, kind, items, desc="", **kwargs):
                 refId=ref,
                 datasource=ds,
                 expr=expr,
-                instant=kind != "timeseries",
-                range=kind == "timeseries",
+                instant=kind == "stat" or kind == "bargauge",
+                range=kind in ("timeseries", "state-timeline"),
                 legendFormat=label,
                 editorMode="code",
             )
@@ -216,7 +216,7 @@ def rpm(j):
 panel(
     0,
     3,
-    8,
+    6,
     3,
     "01    NemoChonk Flash 422B     /     GPU 0–7",
     "stat",
@@ -230,13 +230,13 @@ panel(
     "TP4 × PP2，MTP3。运行和排队为当前值，速率及分位数采用最近 5 分钟。P95 为桶内插值估算，特别长的请求可能落在 160–640 秒同一桶，请勿当作实测最大值。",
 )
 for x, j, title, b in [
-    (8, e, "02    Embed 8B   /   0–3", "embedding"),
-    (13, r, "03    Rerank 4B   /   4–5", "reranker"),
+    (6, e, "02    Embed 8B   /   0–3", "embedding"),
+    (12, r, "03    Rerank 4B   /   4–5", "reranker"),
 ]:
     panel(
         x,
         3,
-        5,
+        6,
         3,
         title,
         "stat",
@@ -258,12 +258,12 @@ panel(
         ("文件/分", "sum(rate(xz_file_requests_total[5m])) * 60", "short", 1, B),
         p95(a),
     ],
-    "实时和文件分别显示就绪状态，1 为正常。文件/min 来自文件 ASR 请求日志。连接为实时 WebSocket 数，排队和 P95 按实时识别引擎分段统计，不包含等待音频时间。P95 为直方图估算。主模型忙时暂停额外预览。",
+    "实时和文件分别显示就绪状态，1 为正常。文件/min 来自文件 ASR 请求日志。连接为实时 WebSocket 数，排队和 P95 按实时识别引擎分段统计，不包含等待音频时间。P95 为直方图估算。",
 )
 
 
 def series(x, w, title, items, unit, desc=""):
-    p = panel(x, 6, w, 5, title, "timeseries", items, desc, unit=unit, min=0)
+    p = panel(x, 30, w, 5, title, "timeseries", items, desc, unit=unit, min=0)
     f = p["fieldConfig"]["defaults"]
     f["custom"] = dict(
         drawStyle="line",
@@ -342,7 +342,7 @@ gpu_metrics = [
 for x, w, title, metric, unit, mx, warn, crit in gpu_metrics:
     p = panel(
         x,
-        11,
+        17,
         w,
         7,
         title,
@@ -384,7 +384,7 @@ for x, w, title, metric, unit, mx, warn, crit in gpu_metrics:
     if metric == "FB_USED":
         expr += " / 1024"
     p = panel(
-        x, 18, w, 6, title + "  ·  历史", "timeseries",
+        x, 24, w, 6, title + "  ·  历史", "timeseries",
         [("G{{gpu}}", expr)],
         "G0–G7 与上方卡号一致。每点为显示区间内的最高采样值，采集间隔 5 秒。"
         "悬停可对比八卡，点击图例可单独查看一张卡，拖选时间段可放大。",
@@ -415,11 +415,122 @@ for x, w, title, metric, unit, mx, warn, crit in gpu_metrics:
     )
 
 
+# Reuse the instant card expressions so both views share a definition.
+cards = d["panels"][6:10]
+sources = [
+    {q["legendFormat"]: q["expr"] for q in card["targets"]}
+    for card in cards
+]
+names = ["主模型", "Embed", "Rerank", "ASR"]
+colors = [B, G, O, L]
+
+
+def history(x, y, title, items, desc, *, step=False):
+    p = panel(x, y, 6, 6 if y == 6 else 5, title, "timeseries", items, desc, min=0)
+    p.update(interval="5s", maxDataPoints=480)
+    p["fieldConfig"]["defaults"]["custom"] = dict(
+        drawStyle="line", lineInterpolation="stepAfter" if step else "linear",
+        fillOpacity=5 if step else 10, lineWidth=2,
+        showPoints="auto", pointSize=4, spanNulls=False,
+    )
+    p["options"] = dict(
+        legend=dict(displayMode="list", placement="bottom", showLegend=True),
+        tooltip=dict(mode="multi", sort="none"),
+    )
+    return p
+
+
+for i, (throughput, latency) in enumerate([
+    ("输出 tok/s", "TTFT P95"),
+    ("条/s", "P95"),
+    ("条/s", "P95"),
+    ("文件/分", "P95"),
+]):
+    note = [
+        "主模型输出 token 速率与首 token 延迟。",
+        "两副本合计的文本处理速率与引擎耗时。",
+        "两副本合计的文档对处理速率与引擎耗时。",
+        "左轴为文件请求速率，右轴为实时识别引擎分段耗时。两条曲线对应不同服务。",
+    ][i]
+    p = history(
+        i * 6, 6, names[i] + ("  /  文件量与实时延迟" if i == 3 else "  /  吞吐与延迟"),
+        [
+            (throughput, sources[i][throughput], "short", 1, C),
+            ("实时 P95" if i == 3 else latency, sources[i][latency], "ms", 1, L),
+        ],
+        note + "每个时间点回看 5 分钟。P95 由直方图估算，无请求时留空。",
+    )
+    left, right = p["fieldConfig"]["overrides"]
+    left["properties"].append(dict(id="custom.axisPlacement", value="left"))
+    right["properties"].extend([
+        dict(id="custom.axisPlacement", value="right"),
+        dict(id="custom.fillOpacity", value=0),
+    ])
+
+
+def peak(expr):
+    # Max of concurrent totals, never a sum of independent replica peaks.
+    return f"max_over_time(({expr})[$__interval:5s])"
+
+
+for x, title, keys in [
+    (0, "运行请求与实时连接", ["运行", "运行", "运行", "连接"]),
+    (6, "排队请求", ["排队"] * 4),
+]:
+    items = [
+        (names[i] + (" 连接" if key == "连接" else ""),
+         peak(sources[i][key]), "short", 0, colors[i])
+        for i, key in enumerate(keys)
+    ]
+    history(
+        x, 12, title, items,
+        "每个显示区间取 5 秒采样的峰值。检索模型先汇总副本。ASR 仅统计实时服务。"
+        "采样间隔内已结束的短请求可能未被采到。",
+        step=True,
+    )
+
+history(
+    12, 12, "主模型  /  KV 缓存占用",
+    [("KV 占用", peak(sources[0]["KV"]), "percentunit", 1, G)],
+    "每个显示区间内 KV 占用比例的采样峰值。前缀命中率在下方复用效率图中查看。",
+    step=True,
+)
+
+backends = [
+    (names[i], sources[i]["就绪"]) for i in range(3)
+] + [("ASR 实时", sources[3]["实时"]), ("ASR 文件", sources[3]["文件"])]
+p = panel(
+    18, 12, 6, 5, "网关就绪探测", "state-timeline",
+    [(label, f"avg_over_time({expr}[$__interval])") for label, expr in backends],
+    "按显示区间统计网关探测成功率。绿色全部成功，橙色部分失败，红色全部失败，空白无样本。仅表示网关探测结果，放大可核对单次探测。",
+)
+p.update(interval="5s", maxDataPoints=480)
+p["fieldConfig"]["defaults"].update(
+    color=dict(mode="thresholds"),
+    unit="percentunit", decimals=1, min=0, max=1,
+    thresholds=dict(mode="absolute", steps=[
+        dict(value=None, color=R), dict(value=0.000001, color=O), dict(value=1, color=G),
+    ]),
+    mappings=[dict(type="value", options={
+        "0": dict(text="全部失败", color=R, index=0),
+        "1": dict(text="全部成功", color=G, index=1),
+    })],
+    custom=dict(lineWidth=0, fillOpacity=90, spanNulls=False),
+)
+p["options"] = dict(
+    mergeValues=True, showValue="never", rowHeight=0.75,
+    legend=dict(showLegend=False), tooltip=dict(mode="multi", sort="none"),
+)
+
+# Preserve links to the original 24 panels, including the GPU overview.
+d["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
+
+
 if __name__ == "__main__":
     for p in d["panels"]:
         for t in p["targets"]:
             q = t["expr"]
-            history = "$__interval" in q
+            history = t["range"]
             params = dict(query=q.replace("$__interval", "5s"))
             if history:
                 end = int(time.time()) // 5 * 5
@@ -430,7 +541,7 @@ if __name__ == "__main__":
                 url + "?" + urllib.parse.urlencode(params), timeout=10
             ) as response:
                 seriesdata = json.load(response)["data"]["result"]
-            if history:
+            if history and "DCGM_FI_DEV_" in q:
                 assert {s["metric"]["gpu"] for s in seriesdata} == set("01234567")
                 assert len(seriesdata) == 8 and all(len(s["values"]) > 1 for s in seriesdata)
                 continue

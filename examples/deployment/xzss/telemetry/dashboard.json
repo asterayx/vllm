@@ -615,7 +615,7 @@
       "gridPos": {
         "x": 0,
         "y": 3,
-        "w": 8,
+        "w": 6,
         "h": 3
       },
       "targets": [
@@ -923,9 +923,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
+        "x": 6,
         "y": 3,
-        "w": 5,
+        "w": 6,
         "h": 3
       },
       "targets": [
@@ -1179,9 +1179,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 13,
+        "x": 12,
         "y": 3,
-        "w": 5,
+        "w": 6,
         "h": 3
       },
       "targets": [
@@ -1429,7 +1429,7 @@
       "id": 10,
       "title": "04    ASR 1.7B   /   实时 6  ·  文件 7",
       "type": "stat",
-      "description": "实时和文件分别显示就绪状态，1 为正常。文件/min 来自文件 ASR 请求日志。连接为实时 WebSocket 数，排队和 P95 按实时识别引擎分段统计，不包含等待音频时间。P95 为直方图估算。主模型忙时暂停额外预览。",
+      "description": "实时和文件分别显示就绪状态，1 为正常。文件/min 来自文件 ASR 请求日志。连接为实时 WebSocket 数，排队和 P95 按实时识别引擎分段统计，不包含等待音频时间。P95 为直方图估算。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1732,10 +1732,10 @@
       }
     },
     {
-      "id": 11,
-      "title": "主模型   /   token 间隔 P95",
+      "id": 25,
+      "title": "主模型  /  吞吐与延迟",
       "type": "timeseries",
-      "description": "",
+      "description": "主模型输出 token 速率与首 token 延迟。每个时间点回看 5 分钟。P95 由直方图估算，无请求时留空。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1744,7 +1744,7 @@
         "x": 0,
         "y": 6,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -1753,10 +1753,22 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:inter_token_latency_seconds_bucket{job=\"vllm\"}[5m]))) * 1000",
+          "expr": "sum(rate(vllm:generation_tokens_total{job=\"vllm\"}[5m]))",
           "instant": false,
           "range": true,
-          "legendFormat": "ITL",
+          "legendFormat": "输出 tok/s",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:time_to_first_token_seconds_bucket{job=\"vllm\"}[5m]))) * 1000",
+          "instant": false,
+          "range": true,
+          "legendFormat": "TTFT P95",
           "editorMode": "code"
         }
       ],
@@ -1768,7 +1780,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "desc"
+          "sort": "none"
         }
       },
       "fieldConfig": {
@@ -1777,25 +1789,86 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "ms",
           "min": 0,
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "linear",
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "lineWidth": 2,
-            "showPoints": "never",
+            "showPoints": "auto",
+            "pointSize": 4,
             "spanNulls": false
           }
         },
-        "overrides": []
-      }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5CD2ED"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BCA3FF"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
     },
     {
-      "id": 12,
-      "title": "复用效率   /   主模型",
+      "id": 26,
+      "title": "Embed  /  吞吐与延迟",
       "type": "timeseries",
-      "description": "无查询或无草稿时不计算比率。",
+      "description": "两副本合计的文本处理速率与引擎耗时。每个时间点回看 5 分钟。P95 由直方图估算，无请求时留空。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1804,7 +1877,7 @@
         "x": 6,
         "y": 6,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -1813,10 +1886,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(vllm:prefix_cache_hits_total{job=\"vllm\"}[5m])) / sum(rate(vllm:prefix_cache_queries_total{job=\"vllm\"}[5m]))",
+          "expr": "sum(rate(vllm:e2e_request_latency_seconds_count{backend=\"embedding\"}[5m]))",
           "instant": false,
           "range": true,
-          "legendFormat": "前缀命中",
+          "legendFormat": "条/s",
           "editorMode": "code"
         },
         {
@@ -1825,10 +1898,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(vllm:spec_decode_num_accepted_tokens_total{job=\"vllm\"}[5m])) / sum(rate(vllm:spec_decode_num_draft_tokens_total{job=\"vllm\"}[5m]))",
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:e2e_request_latency_seconds_bucket{backend=\"embedding\"}[5m]))) * 1000",
           "instant": false,
           "range": true,
-          "legendFormat": "MTP 接受",
+          "legendFormat": "P95",
           "editorMode": "code"
         }
       ],
@@ -1840,7 +1913,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "desc"
+          "sort": "none"
         }
       },
       "fieldConfig": {
@@ -1849,25 +1922,86 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "percentunit",
           "min": 0,
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "linear",
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "lineWidth": 2,
-            "showPoints": "never",
+            "showPoints": "auto",
+            "pointSize": 4,
             "spanNulls": false
           }
         },
-        "overrides": []
-      }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5CD2ED"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BCA3FF"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
     },
     {
-      "id": 13,
-      "title": "检索   /   输入 tok/s",
+      "id": 27,
+      "title": "Rerank  /  吞吐与延迟",
       "type": "timeseries",
-      "description": "",
+      "description": "两副本合计的文档对处理速率与引擎耗时。每个时间点回看 5 分钟。P95 由直方图估算，无请求时留空。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1876,7 +2010,7 @@
         "x": 12,
         "y": 6,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -1885,10 +2019,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(vllm:prompt_tokens_total{backend=\"embedding\"}[5m]))",
+          "expr": "sum(rate(vllm:e2e_request_latency_seconds_count{backend=\"reranker\"}[5m]))",
           "instant": false,
           "range": true,
-          "legendFormat": "Embed",
+          "legendFormat": "条/s",
           "editorMode": "code"
         },
         {
@@ -1897,10 +2031,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(vllm:prompt_tokens_total{backend=\"reranker\"}[5m]))",
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:e2e_request_latency_seconds_bucket{backend=\"reranker\"}[5m]))) * 1000",
           "instant": false,
           "range": true,
-          "legendFormat": "Rerank",
+          "legendFormat": "P95",
           "editorMode": "code"
         }
       ],
@@ -1912,7 +2046,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "desc"
+          "sort": "none"
         }
       },
       "fieldConfig": {
@@ -1921,25 +2055,86 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "short",
           "min": 0,
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "linear",
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "lineWidth": 2,
-            "showPoints": "never",
+            "showPoints": "auto",
+            "pointSize": 4,
             "spanNulls": false
           }
         },
-        "overrides": []
-      }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5CD2ED"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BCA3FF"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
     },
     {
-      "id": 14,
-      "title": "实时语音   /   分段 P95",
+      "id": 28,
+      "title": "ASR  /  文件量与实时延迟",
       "type": "timeseries",
-      "description": "首 token 和分段为引擎耗时。预览首字从收到首帧起计，定稿从收到 final 起计。文字变化间隔含停顿和定稿，去除重复文本。无预览流量时不画预览线。",
+      "description": "左轴为文件请求速率，右轴为实时识别引擎分段耗时。两条曲线对应不同服务。每个时间点回看 5 分钟。P95 由直方图估算，无请求时留空。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1948,7 +2143,7 @@
         "x": 18,
         "y": 6,
         "w": 6,
-        "h": 5
+        "h": 6
       },
       "targets": [
         {
@@ -1957,10 +2152,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:time_to_first_token_seconds_bucket{backend=\"asr_realtime\"}[5m]))) * 1000",
+          "expr": "sum(rate(xz_file_requests_total[5m])) * 60",
           "instant": false,
           "range": true,
-          "legendFormat": "首 token",
+          "legendFormat": "文件/分",
           "editorMode": "code"
         },
         {
@@ -1972,43 +2167,7 @@
           "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:e2e_request_latency_seconds_bucket{backend=\"asr_realtime\"}[5m]))) * 1000",
           "instant": false,
           "range": true,
-          "legendFormat": "分段",
-          "editorMode": "code"
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_first_seconds_bucket[5m]))) * 1000",
-          "instant": false,
-          "range": true,
-          "legendFormat": "预览首字",
-          "editorMode": "code"
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_tail_seconds_bucket[5m]))) * 1000",
-          "instant": false,
-          "range": true,
-          "legendFormat": "预览定稿",
-          "editorMode": "code"
-        },
-        {
-          "refId": "E",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_gap_seconds_bucket[5m]))) * 1000",
-          "instant": false,
-          "range": true,
-          "legendFormat": "文字变化间隔",
+          "legendFormat": "实时 P95",
           "editorMode": "code"
         }
       ],
@@ -2020,7 +2179,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "desc"
+          "sort": "none"
         }
       },
       "fieldConfig": {
@@ -2029,19 +2188,692 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "ms",
           "min": 0,
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "linear",
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "lineWidth": 2,
-            "showPoints": "never",
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5CD2ED"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BCA3FF"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
+    },
+    {
+      "id": 29,
+      "title": "运行请求与实时连接",
+      "type": "timeseries",
+      "description": "每个显示区间取 5 秒采样的峰值。检索模型先汇总副本。ASR 仅统计实时服务。采样间隔内已结束的短请求可能未被采到。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:num_requests_running{job=\"vllm\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "主模型",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:num_requests_running{backend=\"embedding\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Embed",
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:num_requests_running{backend=\"reranker\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Rerank",
+          "editorMode": "code"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:websocket_connections_active{backend=\"asr_realtime\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "ASR 连接",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 5,
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#72ACFF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#55D4AB"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FFBB68"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BCA3FF"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
+    },
+    {
+      "id": 30,
+      "title": "排队请求",
+      "type": "timeseries",
+      "description": "每个显示区间取 5 秒采样的峰值。检索模型先汇总副本。ASR 仅统计实时服务。采样间隔内已结束的短请求可能未被采到。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 12,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:num_requests_waiting{job=\"vllm\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "主模型",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:num_requests_waiting{backend=\"embedding\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Embed",
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:num_requests_waiting{backend=\"reranker\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Rerank",
+          "editorMode": "code"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:num_requests_waiting{backend=\"asr_realtime\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "ASR",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 5,
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#72ACFF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#55D4AB"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FFBB68"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BCA3FF"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
+    },
+    {
+      "id": 31,
+      "title": "主模型  /  KV 缓存占用",
+      "type": "timeseries",
+      "description": "每个显示区间内 KV 占用比例的采样峰值。前缀命中率在下方复用效率图中查看。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max_over_time((sum(vllm:kv_cache_usage_perc{job=\"vllm\"}))[$__interval:5s])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "KV 占用",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "fillOpacity": 5,
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#55D4AB"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
+    },
+    {
+      "id": 32,
+      "title": "网关就绪探测",
+      "type": "state-timeline",
+      "description": "按显示区间统计网关探测成功率。绿色全部成功，橙色部分失败，红色全部失败，空白无样本。仅表示网关探测结果，放大可核对单次探测。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 12,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(xz_backend_ready{backend=\"chat\"}[$__interval])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "主模型",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(xz_backend_ready{backend=\"embedding\"}[$__interval])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Embed",
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(xz_backend_ready{backend=\"reranker\"}[$__interval])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Rerank",
+          "editorMode": "code"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(xz_backend_ready{backend=\"asr_realtime\"}[$__interval])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "ASR 实时",
+          "editorMode": "code"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "avg_over_time(xz_backend_ready{backend=\"asr\"}[$__interval])",
+          "instant": false,
+          "range": true,
+          "legendFormat": "ASR 文件",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "rowHeight": 0.75,
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "#FF687A"
+              },
+              {
+                "value": 1e-06,
+                "color": "#FFBB68"
+              },
+              {
+                "value": 1,
+                "color": "#55D4AB"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "全部失败",
+                  "color": "#FF687A",
+                  "index": 0
+                },
+                "1": {
+                  "text": "全部成功",
+                  "color": "#55D4AB",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 90,
             "spanNulls": false
           }
         },
         "overrides": []
-      }
+      },
+      "interval": "5s",
+      "maxDataPoints": 480
     },
     {
       "id": 15,
@@ -2054,7 +2886,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 11,
+        "y": 17,
         "w": 5,
         "h": 7
       },
@@ -2218,7 +3050,7 @@
       },
       "gridPos": {
         "x": 5,
-        "y": 11,
+        "y": 17,
         "w": 5,
         "h": 7
       },
@@ -2382,7 +3214,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 11,
+        "y": 17,
         "w": 5,
         "h": 7
       },
@@ -2546,7 +3378,7 @@
       },
       "gridPos": {
         "x": 15,
-        "y": 11,
+        "y": 17,
         "w": 4,
         "h": 7
       },
@@ -2710,7 +3542,7 @@
       },
       "gridPos": {
         "x": 19,
-        "y": 11,
+        "y": 17,
         "w": 5,
         "h": 7
       },
@@ -2874,7 +3706,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 24,
         "w": 5,
         "h": 6
       },
@@ -3061,7 +3893,7 @@
       },
       "gridPos": {
         "x": 5,
-        "y": 18,
+        "y": 24,
         "w": 5,
         "h": 6
       },
@@ -3246,7 +4078,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 18,
+        "y": 24,
         "w": 5,
         "h": 6
       },
@@ -3433,7 +4265,7 @@
       },
       "gridPos": {
         "x": 15,
-        "y": 18,
+        "y": 24,
         "w": 4,
         "h": 6
       },
@@ -3618,7 +4450,7 @@
       },
       "gridPos": {
         "x": 19,
-        "y": 18,
+        "y": 24,
         "w": 5,
         "h": 6
       },
@@ -3792,9 +4624,321 @@
       },
       "interval": "5s",
       "maxDataPoints": 480
+    },
+    {
+      "id": 11,
+      "title": "主模型   /   token 间隔 P95",
+      "type": "timeseries",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:inter_token_latency_seconds_bucket{job=\"vllm\"}[5m]))) * 1000",
+          "instant": false,
+          "range": true,
+          "legendFormat": "ITL",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "ms",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 12,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "复用效率   /   主模型",
+      "type": "timeseries",
+      "description": "无查询或无草稿时不计算比率。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 30,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(vllm:prefix_cache_hits_total{job=\"vllm\"}[5m])) / sum(rate(vllm:prefix_cache_queries_total{job=\"vllm\"}[5m]))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "前缀命中",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(vllm:spec_decode_num_accepted_tokens_total{job=\"vllm\"}[5m])) / sum(rate(vllm:spec_decode_num_draft_tokens_total{job=\"vllm\"}[5m]))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "MTP 接受",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 12,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "检索   /   输入 tok/s",
+      "type": "timeseries",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(vllm:prompt_tokens_total{backend=\"embedding\"}[5m]))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Embed",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(vllm:prompt_tokens_total{backend=\"reranker\"}[5m]))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "Rerank",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 12,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "实时语音   /   分段 P95",
+      "type": "timeseries",
+      "description": "首 token 和分段为引擎耗时。预览首字从收到首帧起计，定稿从收到 final 起计。文字变化间隔含停顿和定稿，去除重复文本。无预览流量时不画预览线。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 30,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:time_to_first_token_seconds_bucket{backend=\"asr_realtime\"}[5m]))) * 1000",
+          "instant": false,
+          "range": true,
+          "legendFormat": "首 token",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(vllm:e2e_request_latency_seconds_bucket{backend=\"asr_realtime\"}[5m]))) * 1000",
+          "instant": false,
+          "range": true,
+          "legendFormat": "分段",
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_first_seconds_bucket[5m]))) * 1000",
+          "instant": false,
+          "range": true,
+          "legendFormat": "预览首字",
+          "editorMode": "code"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_tail_seconds_bucket[5m]))) * 1000",
+          "instant": false,
+          "range": true,
+          "legendFormat": "预览定稿",
+          "editorMode": "code"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(xz_asr_preview_gap_seconds_bucket[5m]))) * 1000",
+          "instant": false,
+          "range": true,
+          "legendFormat": "文字变化间隔",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "ms",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "fillOpacity": 12,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
     }
   ],
-  "version": 4,
+  "version": 5,
   "editable": true,
   "graphTooltip": 1,
   "description": "RTX PRO 5000 × 8  ·  NemoChonk TP4 × PP2  ·  Qwen3 Embedding / Reranker / ASR  ·  模型速率及分位数按 5 分钟统计。GPU 曲线跟随右上角时间范围，按采样区间保留峰值。空白或 — 表示无样本。"
